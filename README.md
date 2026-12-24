@@ -260,6 +260,28 @@ const scriptUrls = [
 - No <code>main.js</code> in the folder? The game is packed into a single file. Unpack it first.
 - To undo it, put your copy of <code>main.js</code> back and delete the <code>cheat</code> folder and <code>cheat-version-description.json</code>.
 
+### One-file install
+
+For v2.3.0, you can use <code>cheat/cheat-standalone.js</code> instead of the regular cheat files. It includes the interface styles and does not need <code>cheat.css</code> or <code>init/import.js</code>. Copy just that file into a <code>cheat</code> folder in the same location as the regular install, then add its path to <code>main.js</code>:
+
+For MV, add these lines right after <code>PluginManager.setup($plugins);</code>.
+
+```js
+PluginManager.setup($plugins);
+PluginManager._path = 'js/plugins/';
+PluginManager.loadScript('../../cheat/cheat-standalone.js');
+```
+
+For MZ, put this entry near the start of <code>scriptUrls</code>:
+
+```js
+const scriptUrls = [
+    "cheat/cheat-standalone.js",
+    "js/libs/pixi.js",
+```
+
+The standalone file still requires the game’s NW.js runtime; it is not a regular browser script. Its built-in updater is disabled, so replace the file manually when using a newer standalone version.
+
 ---
 
 <sub>MIT license. Screenshots were taken on NW.js 0.119.2. The switch and variable names in them are examples.</sub>
