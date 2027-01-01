@@ -1,6 +1,6 @@
 // Standalone Map / Minimap window for the RPG Maker DevTools console.
 // Standalone DevTools map/minimap based on the v2.3.0 MV bundle.
-// Paste again or press Escape to close. Double-clicking a tile moves the player.
+// Paste again or press Escape to close. Transfer events can be selected to route or walk.
 (() => {
   const key = "__mapMinimapDevtoolsWindow2";
   const storageKey = "map-minimap-devtools2";
@@ -78,6 +78,9 @@
     drawer: "",
     search: "",
     selection: null,
+    previewMapId: null,
+    previewMaps: {},
+    loadingMapId: null,
     route: null,
     walking: null,
     showLegend: false,
@@ -119,6 +122,7 @@
     .mm-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}.mm-canvas:active{cursor:grabbing}
     .mm-map-name{position:absolute;top:14px;left:16px;padding:7px 10px;background:#101923d9;border:1px solid #475569;border-radius:6px;font-weight:600;pointer-events:none}
     .mm-map-tools{position:absolute;top:12px;right:14px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:75%}
+    .mm-map-select{min-width:150px;max-width:220px;padding:5px 8px;color:#e2e8f0;background:#202d3b;border:1px solid #405166;border-radius:6px;font:inherit}
     .mm-navigation{position:absolute;right:14px;bottom:46px;display:flex;flex-direction:column;gap:5px;padding:5px;background:#101923d9;border:1px solid #475569;border-radius:8px}
     .mm-navigation .mm-button{width:36px;padding:4px}
     .mm-status{position:absolute;right:14px;bottom:12px;left:14px;display:flex;justify-content:space-between;gap:12px;color:#cbd5e1;text-shadow:0 1px 2px #000;background:#101923c9;padding:5px 9px;border-radius:5px;pointer-events:none}
@@ -157,6 +161,7 @@
   const mapName = node("div", "mm-map-name", "Map");
   const mapTools = node("div", "mm-map-tools");
   const modeButton = node("button", "mm-button", "Game artwork");
+  const mapSelector = node("select", "mm-map-select");
   const routeButton = node("button", "mm-button", "Route");
   const walkButton = node("button", "mm-button", "Walk route");
   const eventsButton = node("button", "mm-button", "Show events");
@@ -172,6 +177,7 @@
   const statusText = node("span");
   const zoomText = node("span");
   mapTools.append(
+    mapSelector,
     modeButton,
     routeButton,
     walkButton,
@@ -277,17 +283,108 @@
     });
   }
 
-  function getMapName() {
-    const id =
-      typeof game.$gameMap.mapId === "function" ? game.$gameMap.mapId() : 0;
+  function currentMapId() {
+    return typeof game.$gameMap.mapId === "function" ? game.$gameMap.mapId() : 0;
+  }
+
+  function getMapName(id = state.previewMapId || currentMapId()) {
     return String(
       (game.$dataMapInfos &&
         game.$dataMapInfos[id] &&
         game.$dataMapInfos[id].name) ||
         (typeof game.$gameMap.displayName === "function" &&
-          game.$gameMap.displayName()) ||
+          id === currentMapId() && game.$gameMap.displayName()) ||
         "Map " + id,
     );
+  }
+
+  function refreshMapSelector() {
+    const currentId = currentMapId();
+    const mapInfos = game.$dataMapInfos || [];
+    while (mapSelector.firstChild) mapSelector.removeChild(mapSelector.firstChild);
+    const mapIds = mapInfos
+      .map((info, id) => (info ? id : 0))
+      .filter((id) => id > 0);
+    if (!mapIds.includes(currentId)) mapIds.push(currentId);
+    mapIds.sort((a, b) => a - b);
+    mapIds.forEach((id) => {
+      const option = node("option", "", getMapName(id) + " (#" + id + ")");
+      option.value = String(id);
+      mapSelector.appendChild(option);
+    });
+    mapSelector.value = String(state.previewMapId || currentId);
+  }
+
+  function loadPreviewMap(mapId) {
+    const id = Number(mapId);
+    if (!Number.isInteger(id) || id <= 0) {
+      statusText.textContent = "Select a valid map.";
+      return;
+    }
+    if (id === currentMapId()) {
+      state.loadingMapId = null;
+      state.previewMapId = null;
+      state.center = null;
+      state.selection = null;
+      state.route = null;
+      state.walking = null;
+      localArtworkCache = null;
+      renderSelection();
+      render();
+      return;
+    }
+    if (state.previewMaps[id]) {
+      state.loadingMapId = null;
+      state.previewMapId = id;
+      state.center = null;
+      state.follow = false;
+      state.selection = null;
+      state.route = null;
+      state.walking = null;
+      renderSelection();
+      render();
+      return;
+    }
+    state.loadingMapId = id;
+    statusText.textContent = "Loading " + getMapName(id) + "...";
+    const filename = "Map" + String(id).padStart(3, "0") + ".json";
+    const request = new XMLHttpRequest();
+    request.open("GET", new URL("data/" + filename, window.location.href));
+    request.onload = () => {
+      if (state.loadingMapId !== id) return;
+      if (
+        request.status >= 400 ||
+        ((request.status === 0 || request.status < 200) && !request.responseText)
+      ) {
+        state.loadingMapId = null;
+        statusText.textContent = "Could not load " + filename + " (HTTP " + request.status + ").";
+        return;
+      }
+      try {
+        state.previewMaps[id] = JSON.parse(request.responseText);
+        state.previewMapId = id;
+        state.loadingMapId = null;
+        state.center = null;
+        state.follow = false;
+        state.selection = null;
+        state.route = null;
+        state.walking = null;
+        localArtworkCache = null;
+        renderSelection();
+        render();
+      } catch (error) {
+        state.loadingMapId = null;
+        console.error("Could not parse map preview data.", error);
+        statusText.textContent = "Could not parse " + filename + ".";
+      }
+    };
+    request.onerror = () => {
+      if (state.loadingMapId !== id) return;
+      state.loadingMapId = null;
+      statusText.textContent =
+        "Could not load " + filename + ". The game may block requests to map data.";
+    };
+    request.send();
   }
 
   function eventKind(event) {
@@ -333,7 +430,54 @@
     return characterName ? "npc" : "event";
   }
 
-  function getMarkers() {
+  function getMarkers(mapData, liveMap) {
+    if (!liveMap) {
+      return ((mapData && mapData.events) || []).reduce((markers, data) => {
+        if (!data) return markers;
+        const pages = data.pages || [];
+        let page = null;
+        let transferCommand = null;
+        for (let index = pages.length - 1; index >= 0 && !transferCommand; index -= 1) {
+          const commands = (pages[index] && pages[index].list) || [];
+          transferCommand = commands.find((command) => {
+            const parameters = command && command.parameters;
+            return (
+              command &&
+              command.code === 201 &&
+              Number(parameters && parameters[0]) === 0 &&
+              Number(parameters && parameters[1]) > 0
+            );
+          });
+          if (transferCommand) page = pages[index];
+        }
+        const activePage = page || pages[pages.length - 1];
+        if (!activePage) return markers;
+        const pseudoEvent = {
+          _eventId: data.id,
+          _characterName: activePage.image && activePage.image.characterName,
+          _trigger: activePage.trigger,
+          page: () => activePage,
+        };
+        const marker = {
+          id: Number(data.id) || 0,
+          x: Number(data.x) || 0,
+          y: Number(data.y) || 0,
+          name: String(data.name || "Event " + data.id),
+          kind: eventKind(pseudoEvent),
+          source: pseudoEvent,
+        };
+        if (marker.kind === "transfer") {
+          marker.toMapId = Number(transferCommand.parameters[1]);
+          marker.trigger = Number(activePage.trigger);
+        }
+        const layer =
+          { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events", transfer: "events" }[
+            marker.kind
+          ] || "events";
+        if (state.layers[layer] !== false) markers.push(marker);
+        return markers;
+      }, []);
+    }
     const events =
       typeof game.$gameMap.events === "function"
         ? game.$gameMap.events()
@@ -977,21 +1121,18 @@
   }
 
   let localArtworkCache = null;
-  function renderLocalArtwork() {
-    const mapData = game.$dataMap;
+  function renderLocalArtwork(mapData) {
     const map = game.$gameMap;
     if (
       !mapData ||
       !mapData.data ||
-      !map ||
       !mapData.width ||
       !mapData.height ||
       !game.ImageManager ||
       typeof game.ImageManager.loadTileset !== "function"
     )
       return null;
-    const tilesetId =
-      typeof map.tilesetId === "function" ? map.tilesetId() : mapData.tilesetId;
+    const tilesetId = mapData.tilesetId;
     const tileset = game.$dataTilesets && game.$dataTilesets[tilesetId];
     if (!tileset) return null;
     const names = tileset.tilesetNames || tileset.tileset_names || [];
@@ -1085,10 +1226,11 @@
     return localArtworkCache.canvas;
   }
 
-  function getArtwork() {
+  function getArtwork(mapData, liveMap) {
     if (!state.layers.background || state.mode !== "realistic") return null;
-    const localArtwork = renderLocalArtwork();
+    const localArtwork = renderLocalArtwork(mapData);
     if (localArtwork) return localArtwork;
+    if (!liveMap) return null;
     const renderer = game.__cheatMapArtwork;
     if (renderer && typeof renderer.render === "function") {
       try {
@@ -1103,16 +1245,29 @@
 
   function render() {
     if (!root.isConnected) return;
-    const map = game.$dataMap;
+    const mapId = state.previewMapId || currentMapId();
+    const liveMap = mapId === currentMapId();
+    if (
+      liveMap &&
+      state.frame &&
+      state.frame.liveMap &&
+      state.frame.mapId !== mapId
+    )
+      refreshMapSelector();
+    const map = liveMap ? game.$dataMap : state.previewMaps[mapId];
     const playerObject = game.$gamePlayer;
     if (!map || !playerObject) {
       statusText.textContent = "No active map";
       return;
     }
+    if (!liveMap && !map.data) {
+      statusText.textContent = "Map data is unavailable.";
+      return;
+    }
     const rect = mapWrap.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
-    const player = {
+    const player = liveMap ? {
       x: Number.isFinite(playerObject._realX)
         ? playerObject._realX
         : Number(playerObject.x) || 0,
@@ -1123,20 +1278,30 @@
         typeof playerObject.direction === "function"
           ? playerObject.direction()
           : playerObject._direction || 2,
+    } : {
+      x: map.width / 2,
+      y: map.height / 2,
+      direction: 2,
     };
     if (lastMapIdentity !== map) {
       lastMapIdentity = map;
       state.center = null;
       state.selection = null;
     }
-    state.frame = { map, player, markers: getMarkers() };
+    state.frame = {
+      map,
+      mapId,
+      liveMap,
+      player,
+      markers: getMarkers(map, liveMap),
+    };
     const view = cameraFor(width, height, map, player);
     state.camera = view;
 
     context.clearRect(0, 0, width, height);
     context.fillStyle = "#101923";
     context.fillRect(0, 0, width, height);
-    const base = getArtwork();
+    const base = getArtwork(map, liveMap);
     if (base) {
       context.imageSmoothingEnabled = false;
       context.drawImage(
@@ -1146,14 +1311,15 @@
         view.mapWidth * view.unit,
         view.mapHeight * view.unit,
       );
-    } else if (state.layers.background) {
+    } else if (state.layers.background && liveMap) {
       drawRadar(view);
     }
-    drawBlockedCells(view);
+    if (liveMap) drawBlockedCells(view);
     drawGrid(view);
-    drawRoute(view);
+    if (liveMap) drawRoute(view);
     drawEventCells(view, state.frame.markers);
     const sprites =
+      liveMap &&
       state.showFigures &&
       state.layers.sprites &&
       game.SceneManager &&
@@ -1206,19 +1372,17 @@
         view.unit,
       );
     }
-    drawPlayer(view, player, sprites || []);
-    mapName.textContent = getMapName();
+    if (liveMap) drawPlayer(view, player, sprites || []);
+    mapName.textContent = getMapName(mapId);
     statusText.textContent =
-      "You · X " +
-      Math.floor(player.x) +
-      " · Y " +
-      Math.floor(player.y) +
-      " · " +
+      (liveMap
+        ? "You · X " + Math.floor(player.x) + " · Y " + Math.floor(player.y) + " · "
+        : "Map preview · ") +
       (state.walking
         ? "Walking to transfer on Map " + state.walking.mapId
         : state.route
           ? "Route to " + state.route.marker.name + " (Map " + state.route.marker.toMapId + ")"
-          : base ? "Live map artwork" : "Passability radar");
+          : base ? "Map artwork" : liveMap ? "Passability radar" : "Artwork unavailable");
     zoomText.textContent = Math.round(view.zoom * 100) + "%";
     followButton.classList.toggle("active", state.follow);
     eventsButton.classList.toggle("active", state.showEvents);
@@ -1226,8 +1390,8 @@
     blockedButton.classList.toggle("active", state.dimBlocked);
     modeButton.textContent = base ? "Game artwork" : "Radar / passability";
     savePickedButton.disabled = !state.selection;
-    routeButton.disabled = !selectedTransfer();
-    walkButton.disabled = !state.walking && !selectedTransfer();
+    routeButton.disabled = !liveMap || !selectedTransfer();
+    walkButton.disabled = !state.walking && (!liveMap || !selectedTransfer());
     walkButton.textContent = state.walking ? "Stop walking" : "Walk route";
     routeButton.classList.toggle("active", !!state.route);
     walkButton.classList.toggle("active", !!state.walking);
@@ -1506,11 +1670,18 @@
       ),
     );
     const actions = node("div", "mm-selection-actions");
-    const goButton = node("button", "mm-button", "Go here");
+    if (marker && marker.kind === "transfer") {
+      const routeAction = node("button", "mm-button", "Route");
+      routeAction.disabled = !state.frame.liveMap;
+      routeAction.addEventListener("click", () => routeButton.click());
+      const walkAction = node("button", "mm-button", "Walk");
+      walkAction.disabled = !state.frame.liveMap;
+      walkAction.addEventListener("click", () => walkButton.click());
+      actions.append(routeAction, walkAction);
+    }
     const saveButton = node("button", "mm-button", "Save tile");
-    goButton.addEventListener("click", goToSelection);
     saveButton.addEventListener("click", savePickedTile);
-    actions.append(goButton, saveButton);
+    actions.append(saveButton);
     card.appendChild(actions);
     mapWrap.appendChild(card);
   }
@@ -1531,63 +1702,31 @@
     const y = (p.y - view.oy) / view.unit;
     if (x < 0 || y < 0 || x >= view.mapWidth || y >= view.mapHeight) return;
     const marker = (state.frame.markers || []).find(
+      (row) =>
+        row.kind === "transfer" &&
+        Math.floor(row.x) === Math.floor(x) &&
+        Math.floor(row.y) === Math.floor(y),
+    ) || (state.frame.markers || []).find(
       (row) => Math.floor(row.x) === Math.floor(x) && Math.floor(row.y) === Math.floor(y),
     );
     state.selection = { x: Math.floor(x), y: Math.floor(y), marker };
+    state.route =
+      state.frame.liveMap && marker && marker.kind === "transfer"
+        ? buildRoute(marker)
+        : null;
     closeDrawer();
     renderSelection();
     render();
   }
 
-  function goToSelection() {
-    if (!state.selection) return;
-    const { x, y } = state.selection;
-    const map = game.$dataMap;
-    if (
-      !Number.isInteger(x) ||
-      !Number.isInteger(y) ||
-      x < 0 ||
-      y < 0 ||
-      x >= map.width ||
-      y >= map.height
-    ) {
-      statusText.textContent = "That position is outside this map.";
-      return;
-    }
-    try {
-      const player = game.$gamePlayer;
-      if (typeof player.locate !== "function") {
-        statusText.textContent = "This game does not expose player.locate().";
-        return;
-      }
-      if (typeof player.direction === "function")
-        player.setDirection(player.direction());
-      player.locate(x, y);
-      if (typeof player.refresh === "function") player.refresh();
-      state.follow = true;
-      state.fitView = false;
-      state.center = null;
-      state.frame.player.x = x;
-      state.frame.player.y = y;
-      statusText.textContent = "Moved to X " + x + " · Y " + y;
-      saveSettings();
-      render();
-    } catch (error) {
-      console.error("Could not move the player to the selected tile.", error);
-      statusText.textContent = "Could not move to the selected tile.";
-    }
-  }
-
   function savePickedTile() {
     if (!state.selection) return;
     const mapId =
-      typeof game.$gameMap.mapId === "function"
-        ? game.$gameMap.mapId()
-        : 0;
+      state.frame ? state.frame.mapId : currentMapId();
     state.savedTiles.push({
       name: "",
       mapId,
-      mapName: getMapName(),
+      mapName: getMapName(mapId),
       x: state.selection.x,
       y: state.selection.y,
     });
@@ -1701,6 +1840,7 @@
   followButton.addEventListener("click", followPlayer);
   fitButton.addEventListener("click", fitMap);
   savePickedButton.addEventListener("click", savePickedTile);
+  mapSelector.addEventListener("change", () => loadPreviewMap(mapSelector.value));
   routeButton.addEventListener("click", () => {
     const route = buildRoute(selectedTransfer());
     if (!route) {
@@ -1715,11 +1855,6 @@
   });
   walkButton.addEventListener("click", startWalking);
   canvas.addEventListener("click", selectAt);
-  canvas.addEventListener("dblclick", (event) => {
-    selectAt(event);
-    goToSelection();
-    state.suppressClickUntil = Date.now() + 300;
-  });
   canvas.addEventListener(
     "wheel",
     (event) => {
@@ -1808,6 +1943,7 @@
     resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(mapWrap);
   }
+  refreshMapSelector();
   applyGeometry();
   window[key] = close;
   resize();
