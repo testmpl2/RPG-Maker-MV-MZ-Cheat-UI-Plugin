@@ -22,6 +22,7 @@
     enemy: "#fb7185",
     treasure: "#fbbf24",
     event: "#c4b5fd",
+    transfer: "#fb923c",
   };
   const glyphs = {
     actor: "P",
@@ -30,6 +31,7 @@
     enemy: "!",
     treasure: "+",
     event: "?",
+    transfer: "↗",
   };
   const layerDefaults = {
     background: true,
@@ -76,6 +78,8 @@
     drawer: "",
     search: "",
     selection: null,
+    route: null,
+    walking: null,
     showLegend: false,
     showEvents: savedSettings.showEvents === true,
     showFigures: savedSettings.showFigures !== false,
@@ -153,6 +157,8 @@
   const mapName = node("div", "mm-map-name", "Map");
   const mapTools = node("div", "mm-map-tools");
   const modeButton = node("button", "mm-button", "Game artwork");
+  const routeButton = node("button", "mm-button", "Route");
+  const walkButton = node("button", "mm-button", "Walk route");
   const eventsButton = node("button", "mm-button", "Show events");
   const figuresButton = node("button", "mm-button", "Show characters");
   const blockedButton = node("button", "mm-button", "Dim blocked");
@@ -167,6 +173,8 @@
   const zoomText = node("span");
   mapTools.append(
     modeButton,
+    routeButton,
+    walkButton,
     eventsButton,
     figuresButton,
     blockedButton,
@@ -290,6 +298,18 @@
       page = null;
     }
     const commands = (page && page.list) || [];
+    if (
+      commands.some((command) => {
+        const parameters = command && command.parameters;
+        return (
+          command &&
+          command.code === 201 &&
+          Number(parameters && parameters[0]) === 0 &&
+          Number(parameters && parameters[1]) > 0
+        );
+      })
+    )
+      return "transfer";
     if (commands.some((command) => command && command.code === 301))
       return "enemy";
     if (
@@ -340,8 +360,22 @@
         kind: eventKind(event),
         source: event,
       };
+      if (marker.kind === "transfer") {
+        const page = typeof event.page === "function" ? event.page() : null;
+        const command = ((page && page.list) || []).find((entry) => {
+          const parameters = entry && entry.parameters;
+          return (
+            entry &&
+            entry.code === 201 &&
+            Number(parameters && parameters[0]) === 0 &&
+            Number(parameters && parameters[1]) > 0
+          );
+        });
+        marker.toMapId = Number(command.parameters[1]);
+        marker.trigger = Number(event._trigger);
+      }
       const layer =
-        { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events" }[
+        { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events", transfer: "events" }[
           marker.kind
         ] || "events";
       if (state.layers[layer] !== false) markers.push(marker);
@@ -478,8 +512,12 @@
     markers.forEach((marker) => {
       const x = view.ox + Math.floor(marker.x) * view.unit;
       const y = view.oy + Math.floor(marker.y) * view.unit;
-      context.fillStyle = "rgba(251,191,36,.2)";
-      context.strokeStyle = "rgba(251,191,36,.9)";
+      context.fillStyle = marker.kind === "transfer"
+        ? "rgba(251,146,60,.28)"
+        : "rgba(251,191,36,.2)";
+      context.strokeStyle = marker.kind === "transfer"
+        ? "rgba(251,146,60,.98)"
+        : "rgba(251,191,36,.9)";
       context.lineWidth = 1.5;
       context.fillRect(x, y, view.unit, view.unit);
       context.strokeRect(x + 0.75, y + 0.75, view.unit - 1.5, view.unit - 1.5);
@@ -553,11 +591,13 @@
     context.save();
     context.beginPath();
     context.arc(x, y - view.unit * 0.12, radius, 0, Math.PI * 2);
-    context.strokeStyle = "rgba(15,23,42,.9)";
+    context.fillStyle = "rgba(56,189,248,.22)";
+    context.fill();
+    context.strokeStyle = "rgba(15,23,42,.95)";
     context.lineWidth = 5;
     context.stroke();
-    context.strokeStyle = "#fff";
-    context.lineWidth = 2;
+    context.strokeStyle = "#38bdf8";
+    context.lineWidth = 3;
     context.stroke();
     const playerSprite = sprites.find(
       (sprite) => sprite && sprite._character === game.$gamePlayer,
@@ -587,6 +627,238 @@
       context.lineTo(Math.min(view.width, view.ox + view.mapWidth * view.unit), py);
     }
     context.stroke();
+  }
+
+  function selectedTransfer() {
+    if (!state.selection || !state.frame) return null;
+    return state.frame.markers.find(
+      (marker) =>
+        marker.kind === "transfer" &&
+        state.selection.marker &&
+        marker.id === state.selection.marker.id,
+    ) || null;
+  }
+
+  function findWalkPath(startX, startY, goals) {
+    const map = game.$gameMap;
+    const player = game.$gamePlayer;
+    const width = map.width();
+    const height = map.height();
+    const moves = [
+      { direction: 2, dx: 0, dy: 1 },
+      { direction: 4, dx: -1, dy: 0 },
+      { direction: 6, dx: 1, dy: 0 },
+      { direction: 8, dx: 0, dy: -1 },
+    ];
+    const key = (x, y) => y * width + x;
+    const goalByKey = new Map(goals.map((goal) => [key(goal.x, goal.y), goal]));
+    const startKey = key(startX, startY);
+    const queue = [{ x: startX, y: startY }];
+    const previous = new Map();
+    const visited = new Set([startKey]);
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index];
+      const currentKey = key(current.x, current.y);
+      if (goalByKey.has(currentKey)) {
+        const directions = [];
+        let cursor = currentKey;
+        while (previous.has(cursor)) {
+          const step = previous.get(cursor);
+          directions.unshift(step.direction);
+          cursor = step.from;
+        }
+        return { directions, goal: goalByKey.get(currentKey) };
+      }
+      for (const move of moves) {
+        const x = current.x + move.dx;
+        const y = current.y + move.dy;
+        const nextKey = key(x, y);
+        if (
+          x < 0 ||
+          y < 0 ||
+          x >= width ||
+          y >= height ||
+          visited.has(nextKey) ||
+          !player.canPass(current.x, current.y, move.direction)
+        )
+          continue;
+        visited.add(nextKey);
+        previous.set(nextKey, { from: currentKey, direction: move.direction });
+        queue.push({ x, y });
+      }
+    }
+    return null;
+  }
+
+  function routeGoals(marker) {
+    const x = Math.floor(marker.x);
+    const y = Math.floor(marker.y);
+    if (marker.trigger === 0) {
+      const actionEventsAtExit = game.$gameMap
+        .eventsXy(x, y)
+        .filter((event) => Number(event._trigger) === 0);
+      if (
+        actionEventsAtExit.length !== 1 ||
+        Number(actionEventsAtExit[0]._eventId) !== marker.id
+      )
+        return [];
+      return [
+        { x, y: y - 1, activateDirection: 2 },
+        { x: x - 1, y, activateDirection: 6 },
+        { x: x + 1, y, activateDirection: 4 },
+        { x, y: y + 1, activateDirection: 8 },
+      ].filter(
+        (goal) =>
+          goal.x >= 0 &&
+          goal.y >= 0 &&
+          goal.x < game.$gameMap.width() &&
+          goal.y < game.$gameMap.height() &&
+          game.$gameMap.isValid(goal.x, goal.y),
+      );
+    }
+    if (marker.trigger === 1) return [{ x, y }];
+    return [];
+  }
+
+  function buildRoute(marker) {
+    if (
+      !marker ||
+      !marker.toMapId ||
+      typeof game.$gamePlayer.canPass !== "function"
+    )
+      return null;
+    const startX = Math.floor(Number(game.$gamePlayer.x) || 0);
+    const startY = Math.floor(Number(game.$gamePlayer.y) || 0);
+    const path = findWalkPath(startX, startY, routeGoals(marker));
+    return path
+      ? { marker, mapId: game.$gameMap.mapId(), path, startX, startY }
+      : null;
+  }
+
+  function drawRoute(view) {
+    if (!state.route || state.route.mapId !== game.$gameMap.mapId()) return;
+    const directions = state.walking
+      ? state.walking.directions.slice(state.walking.index)
+      : state.route.path.directions;
+    const start = state.walking
+      ? { x: state.frame.player.x, y: state.frame.player.y }
+      : { x: state.route.startX, y: state.route.startY };
+    const points = [{ x: start.x + 0.5, y: start.y + 0.5 }];
+    let x = Math.floor(start.x);
+    let y = Math.floor(start.y);
+    const delta = {
+      2: [0, 1],
+      4: [-1, 0],
+      6: [1, 0],
+      8: [0, -1],
+    };
+    directions.forEach((direction) => {
+      x += delta[direction][0];
+      y += delta[direction][1];
+      points.push({ x: x + 0.5, y: y + 0.5 });
+    });
+    points.push({
+      x: state.route.path.goal.x + 0.5,
+      y: state.route.path.goal.y + 0.5,
+    });
+    context.save();
+    context.beginPath();
+    points.forEach((point, index) => {
+      const px = view.ox + point.x * view.unit;
+      const py = view.oy + point.y * view.unit;
+      if (index === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    });
+    context.strokeStyle = "rgba(56,189,248,.9)";
+    context.lineWidth = Math.max(3, Math.min(7, view.unit * 0.16));
+    context.setLineDash([8, 5]);
+    context.stroke();
+    context.restore();
+  }
+
+  function startWalking() {
+    if (state.walking) {
+      state.walking = null;
+      statusText.textContent = "Route walking stopped.";
+      return;
+    }
+    const marker = selectedTransfer();
+    const route = buildRoute(marker);
+    if (!route) {
+      statusText.textContent =
+        "No walkable route to this transfer event (only action/touch transfers are supported).";
+      return;
+    }
+    state.route = route;
+    state.walking = {
+      mapId: route.mapId,
+      toMapId: marker.toMapId,
+      eventId: marker.id,
+      directions: route.path.directions.slice(),
+      goal: route.path.goal,
+      trigger: marker.trigger,
+      index: 0,
+      waiting: false,
+      startedAt: Date.now(),
+    };
+    state.follow = true;
+    state.fitView = false;
+    statusText.textContent = "Walking to transfer event " + marker.id + "...";
+    saveSettings();
+    render();
+  }
+
+  function updateWalking() {
+    const walk = state.walking;
+    if (!walk) return;
+    const map = game.$gameMap;
+    const player = game.$gamePlayer;
+    const mapId = Number(map.mapId());
+    if (mapId !== walk.mapId) {
+      state.walking = null;
+      state.route = null;
+      statusText.textContent =
+        mapId === walk.toMapId
+          ? "Arrived on Map " + mapId + "."
+          : "Walking stopped after an unexpected map transfer.";
+      return;
+    }
+    if (Date.now() - walk.startedAt > 180000) {
+      state.walking = null;
+      statusText.textContent = "Walking stopped: transfer did not complete.";
+      return;
+    }
+    if (
+      (typeof map.isEventRunning === "function" && map.isEventRunning()) ||
+      (typeof player.isMoving === "function" && player.isMoving())
+    )
+      return;
+    if (walk.waiting) return;
+    if (walk.index < walk.directions.length) {
+      player.moveStraight(walk.directions[walk.index]);
+      if (
+        typeof player.isMovementSucceeded === "function" &&
+        !player.isMovementSucceeded()
+      ) {
+        state.walking = null;
+        statusText.textContent = "Walking stopped: the route became blocked.";
+        return;
+      }
+      walk.index += 1;
+      return;
+    }
+    if (walk.trigger === 0) {
+      player.setDirection(walk.goal.activateDirection);
+      if (
+        typeof player.triggerButtonAction !== "function" ||
+        !player.triggerButtonAction()
+      ) {
+        state.walking = null;
+        statusText.textContent = "Could not activate the transfer event.";
+        return;
+      }
+    }
+    walk.waiting = true;
   }
 
   function bitmapImage(bitmap) {
@@ -879,6 +1151,7 @@
     }
     drawBlockedCells(view);
     drawGrid(view);
+    drawRoute(view);
     drawEventCells(view, state.frame.markers);
     const sprites =
       state.showFigures &&
@@ -941,7 +1214,11 @@
       " · Y " +
       Math.floor(player.y) +
       " · " +
-      (base ? "Live map artwork" : "Passability radar");
+      (state.walking
+        ? "Walking to transfer on Map " + state.walking.mapId
+        : state.route
+          ? "Route to " + state.route.marker.name + " (Map " + state.route.marker.toMapId + ")"
+          : base ? "Live map artwork" : "Passability radar");
     zoomText.textContent = Math.round(view.zoom * 100) + "%";
     followButton.classList.toggle("active", state.follow);
     eventsButton.classList.toggle("active", state.showEvents);
@@ -949,6 +1226,11 @@
     blockedButton.classList.toggle("active", state.dimBlocked);
     modeButton.textContent = base ? "Game artwork" : "Radar / passability";
     savePickedButton.disabled = !state.selection;
+    routeButton.disabled = !selectedTransfer();
+    walkButton.disabled = !state.walking && !selectedTransfer();
+    walkButton.textContent = state.walking ? "Stop walking" : "Walk route";
+    routeButton.classList.toggle("active", !!state.route);
+    walkButton.classList.toggle("active", !!state.walking);
   }
 
   function addDrawer(name) {
@@ -1188,6 +1470,7 @@
       ["enemy", "Enemy", colors.enemy, glyphs.enemy],
       ["treasure", "Treasure", colors.treasure, glyphs.treasure],
       ["event", "Event", colors.event, glyphs.event],
+      ["transfer", "Map transfer", colors.transfer, glyphs.transfer],
     ].forEach(([, label, color, glyph]) => {
       const row = node("div", "mm-legend-row");
       const dot = node("span", "mm-legend-dot", glyph);
@@ -1211,7 +1494,16 @@
     card.append(
       kindLine,
       node("strong", "", label),
-      node("small", "", "X " + x + " · Y " + y + (marker ? " · #" + marker.id : "")),
+      node(
+        "small",
+        "",
+        "X " +
+          x +
+          " · Y " +
+          y +
+          (marker ? " · #" + marker.id : "") +
+          (marker && marker.toMapId ? " · → Map " + marker.toMapId : ""),
+      ),
     );
     const actions = node("div", "mm-selection-actions");
     const goButton = node("button", "mm-button", "Go here");
@@ -1409,6 +1701,19 @@
   followButton.addEventListener("click", followPlayer);
   fitButton.addEventListener("click", fitMap);
   savePickedButton.addEventListener("click", savePickedTile);
+  routeButton.addEventListener("click", () => {
+    const route = buildRoute(selectedTransfer());
+    if (!route) {
+      statusText.textContent = "No walkable route to the selected transfer event.";
+      return;
+    }
+    state.route = route;
+    state.walking = null;
+    statusText.textContent =
+      "Route to Map " + route.marker.toMapId + " via Event " + route.marker.id + ".";
+    render();
+  });
+  walkButton.addEventListener("click", startWalking);
   canvas.addEventListener("click", selectAt);
   canvas.addEventListener("dblclick", (event) => {
     selectAt(event);
@@ -1508,6 +1813,7 @@
   resize();
   render();
   timer = setInterval(() => {
+    updateWalking();
     if (state.drawer === "find" && state.frame) {
       const results = main.querySelector(".mm-list");
       if (results) renderSearch(results);
