@@ -112,21 +112,31 @@
   const style = node("style");
   style.textContent = `
     .mm-window,.mm-window *{box-sizing:border-box}
-    .mm-window{position:fixed;z-index:2147483647;display:flex;flex-direction:column;min-width:520px;min-height:360px;max-width:98vw;max-height:98vh;overflow:hidden;resize:both;color:#e2e8f0;background:#111923;border:1px solid #334155;border-radius:12px;box-shadow:0 24px 80px #000b;font:13px/1.45 system-ui,sans-serif}
-    .mm-header{display:flex;align-items:center;gap:10px;min-height:54px;padding:8px 14px;background:#182330;border-bottom:1px solid #334155;cursor:move;touch-action:none}
+    .mm-window{position:fixed;z-index:2147483647;display:flex;flex-direction:column;min-width:680px;min-height:400px;max-width:98vw;max-height:98vh;overflow:hidden;resize:both;color:#e2e8f0;background:#111923;border:1px solid #334155;border-radius:4px;box-shadow:0 24px 80px #000b;font:13px/1.45 system-ui,sans-serif}
+    .mm-header{display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 14px;background:#202b38;border-bottom:1px solid #334155;cursor:move;touch-action:none}
     .mm-header-title{font-size:15px;font-weight:700;color:#f8fafc}.mm-live{padding:2px 7px;border:1px solid #0f766e;border-radius:999px;color:#5eead4;font-size:10px;font-weight:700;letter-spacing:.08em}
     .mm-header-actions{display:flex;gap:6px;margin-left:auto}
     .mm-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 10px;color:#dbeafe;background:#202d3b;border:1px solid #405166;border-radius:6px;font:inherit;cursor:pointer}
     .mm-button:hover,.mm-button.active{background:#2b4354;border-color:#38bdf8;color:#fff}.mm-button:focus-visible,.mm-window input:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-    .mm-main{position:relative;display:flex;flex:1;min-height:0;background:#101923}
-    .mm-map-wrap{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+    .mm-main{position:relative;display:grid;grid-template-columns:minmax(180px,18%) minmax(0,1fr) 318px;flex:1;min-height:0;background:#171f29}
+    .mm-left-rail{position:relative;display:flex;flex-direction:column;justify-content:space-between;min-width:0;padding:15px 16px 12px;background:#171f29;border-right:1px solid #263341}
+    .mm-map-wrap{position:relative;min-width:0;min-height:0;overflow:hidden;background:#111218}
     .mm-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}.mm-canvas:active{cursor:grabbing}
-    .mm-map-name{position:absolute;top:14px;left:16px;padding:7px 10px;background:#101923d9;border:1px solid #475569;border-radius:6px;font-weight:600;pointer-events:none}
-    .mm-map-tools{position:absolute;top:12px;right:14px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:75%}
-    .mm-map-select{min-width:150px;max-width:220px;padding:5px 8px;color:#e2e8f0;background:#202d3b;border:1px solid #405166;border-radius:6px;font:inherit}
-    .mm-navigation{position:absolute;right:14px;bottom:46px;display:flex;flex-direction:column;gap:5px;padding:5px;background:#101923d9;border:1px solid #475569;border-radius:8px}
+    .mm-map-name{width:max-content;max-width:100%;padding:7px 10px;background:#182330;border:1px solid #475569;border-radius:6px;font-weight:600;pointer-events:none}
+    .mm-map-tools{display:flex;flex-direction:column;gap:7px;min-width:0;padding:14px;background:#171f29;border-left:1px solid #263341}
+    .mm-tool-row{display:flex;gap:6px}
+    .mm-tool-row>.mm-button{flex:1;min-width:0}
+    .mm-map-select{width:100%;min-height:40px;padding:6px 8px;color:#e2e8f0;background:#202d3b;border:1px solid #64748b;border-radius:4px;font:inherit}
+    .mm-navigation{position:static;align-self:flex-end;display:flex;flex-direction:column;gap:4px;padding:4px;background:#101923d9;border:1px solid #475569;border-radius:8px}
     .mm-navigation .mm-button{width:36px;padding:4px}
-    .mm-status{position:absolute;right:14px;bottom:12px;left:14px;display:flex;justify-content:space-between;gap:12px;color:#cbd5e1;text-shadow:0 1px 2px #000;background:#101923c9;padding:5px 9px;border-radius:5px;pointer-events:none}
+    .mm-status{position:absolute;right:10px;bottom:10px;left:10px;display:flex;justify-content:space-between;gap:12px;color:#cbd5e1;text-shadow:0 1px 2px #000;background:#101923c9;padding:5px 7px;border-radius:5px;pointer-events:none}
+    .mm-rail-footer{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:5px;margin-top:auto;padding-top:12px}
+    .mm-rail-routes{display:flex;gap:5px}
+    .mm-rail-routes .mm-button{flex:1;padding:5px 4px;font-size:12px}
+    .mm-rail-footer>span{grid-column:2;justify-self:end;color:#cbd5e1}
+    .mm-left-rail .mm-status{left:14px;right:10px;bottom:10px;background:transparent;padding:0}
+    .mm-map-tools>.mm-button{width:100%;min-height:40px}
+    .mm-map-tools>.mm-tool-row>.mm-button{min-height:36px}
     .mm-drawer{position:absolute;top:0;right:0;bottom:0;width:min(330px,42%);overflow:auto;padding:14px;background:#17212dF5;border-left:1px solid #405166;box-shadow:-10px 0 30px #0005}
     .mm-drawer-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:14px;font-weight:700}
     .mm-input{width:100%;min-height:36px;padding:7px 9px;color:#f8fafc;background:#0f172a;border:1px solid #475569;border-radius:5px;font:inherit}
@@ -140,37 +150,47 @@
     .mm-selection strong,.mm-selection span{display:block}.mm-selection-kind{font-size:10px;font-weight:700;text-transform:uppercase}.mm-selection small{color:#94a3b8}
     .mm-selection-actions{display:flex;gap:6px;margin-top:8px}
     .mm-empty{padding:10px;color:#94a3b8}
-    @media(max-width:700px){.mm-window{min-width:0!important;width:96vw!important;height:96vh!important;left:2vw!important;top:2vh!important}.mm-header{flex-wrap:wrap}.mm-header-actions{width:100%;margin:0}.mm-button{padding:4px 7px}.mm-drawer{width:min(300px,75%)}}
+    @media(max-width:900px){.mm-main{grid-template-columns:minmax(130px,18%) minmax(0,1fr) 250px}.mm-map-tools{padding:10px}.mm-button{padding:4px 7px}}
+    @media(max-width:700px){.mm-window{min-width:0!important;width:96vw!important;height:96vh!important;left:2vw!important;top:2vh!important}.mm-main{grid-template-columns:1fr}.mm-left-rail{display:none}.mm-map-tools{position:absolute;z-index:2;top:0;right:0;bottom:0;width:min(255px,70%);padding:8px;background:#171f29f5}.mm-header{min-height:48px}.mm-drawer{width:min(300px,75%)}}
   `;
   const header = node("header", "mm-header");
   const heading = node("strong", "mm-header-title", "Map / Minimap");
   const liveBadge = node("span", "mm-live", "LIVE");
   const headerActions = node("div", "mm-header-actions");
-  const findButton = node("button", "mm-button", "⌕ Find");
-  const layersButton = node("button", "mm-button", "▤ Layers");
   const settingsButton = node("button", "mm-button", "⚙ Settings");
-  const savePickedButton = node("button", "mm-button", "Save tile");
   const closeButton = node("button", "mm-button", "Close");
   const main = node("main", "mm-main");
+  const leftRail = node("aside", "mm-left-rail");
   const mapWrap = node("div", "mm-map-wrap");
   const canvas = node("canvas", "mm-canvas");
   canvas.tabIndex = 0;
   canvas.setAttribute(
     "aria-label",
-    "Interactive game map. Drag to pan, scroll to zoom. Click a tile to inspect.",
+    "Interactive game map. Drag to pan, scroll to zoom. Click a transfer event to select it.",
   );
   const mapName = node("div", "mm-map-name", "Map");
   const mapTools = node("div", "mm-map-tools");
   const modeButton = node("button", "mm-button", "Game artwork");
   const mapSelector = node("select", "mm-map-select");
+  const showMapButton = node("button", "mm-button", "SHOW MAP");
   const availableRoutesButton = node("button", "mm-button active", "Available routes");
   const allRoutesButton = node("button", "mm-button", "All routes");
-  const routeButton = node("button", "mm-button", "Route");
-  const walkButton = node("button", "mm-button", "Walk route");
-  const eventsButton = node("button", "mm-button", "Show events");
-  const figuresButton = node("button", "mm-button", "Show characters");
+  const routeButton = node("button", "mm-button", "DRAW ROUTE");
+  const nextMapButton = node("button", "mm-button", "NEXT MAP");
+  const walkButton = node("button", "mm-button", "WALK ROUTE");
+  const eventsButton = node("button", "mm-button", "Events");
+  const figuresButton = node("button", "mm-button", "Characters");
   const blockedButton = node("button", "mm-button", "Dim blocked");
   const legendButton = node("button", "mm-button", "Legend");
+  const findButton = node("button", "mm-button", "Find");
+  const layersButton = node("button", "mm-button", "Layers");
+  const savePickedButton = node("button", "mm-button", "Save tile");
+  const mapArtworkRow = node("div", "mm-tool-row");
+  const quickToolsRow = node("div", "mm-tool-row");
+  const routeButtonsRow = node("div", "mm-tool-row");
+  const optionalButtonsRow = node("div", "mm-tool-row");
+  const railFooter = node("div", "mm-rail-footer");
+  const routeFilters = node("div", "mm-rail-routes");
   const navigation = node("div", "mm-navigation");
   const zoomIn = node("button", "mm-button", "+");
   const zoomOut = node("button", "mm-button", "−");
@@ -179,30 +199,20 @@
   const status = node("footer", "mm-status");
   const statusText = node("span");
   const zoomText = node("span");
-  mapTools.append(
-    mapSelector,
-    availableRoutesButton,
-    allRoutesButton,
-    modeButton,
-    routeButton,
-    walkButton,
-    eventsButton,
-    figuresButton,
-    blockedButton,
-    legendButton,
-  );
+  mapArtworkRow.append(modeButton, legendButton);
+  quickToolsRow.append(findButton, layersButton, savePickedButton);
+  routeButtonsRow.append(routeButton, nextMapButton);
+  optionalButtonsRow.append(eventsButton, figuresButton, blockedButton);
+  routeFilters.append(availableRoutesButton, allRoutesButton);
+  railFooter.append(routeFilters, navigation, zoomText);
+  mapTools.append(mapArtworkRow, quickToolsRow, mapSelector, showMapButton, routeButtonsRow, walkButton, optionalButtonsRow, railFooter);
   navigation.append(zoomIn, zoomOut, followButton, fitButton);
-  status.append(statusText, zoomText);
-  mapWrap.append(canvas, mapName, mapTools, navigation, status);
-  headerActions.append(
-    findButton,
-    layersButton,
-    settingsButton,
-    savePickedButton,
-    closeButton,
-  );
+  status.append(statusText);
+  leftRail.append(mapName, status);
+  mapWrap.append(canvas);
+  headerActions.append(settingsButton, closeButton);
   header.append(heading, liveBadge, headerActions);
-  main.append(mapWrap);
+  main.append(leftRail, mapWrap, mapTools);
   root.append(style, header, main);
   document.body.appendChild(root);
 
@@ -255,11 +265,11 @@
 
   function applyGeometry() {
     const width = Math.min(
-      Math.max(520, Number(state.geometry && state.geometry.width) || Math.round(window.innerWidth * 0.92)),
+      Math.max(520,       Number(state.geometry && state.geometry.width) || Math.round(window.innerWidth * 0.98)),
       window.innerWidth - 12,
     );
     const height = Math.min(
-      Math.max(360, Number(state.geometry && state.geometry.height) || Math.round(window.innerHeight * 0.9)),
+      Math.max(360,       Number(state.geometry && state.geometry.height) || Math.round(window.innerHeight * 0.96)),
       window.innerHeight - 12,
     );
     const x = Math.max(
@@ -1464,6 +1474,7 @@
     savePickedButton.disabled = !state.selection;
     routeButton.disabled = !liveMap || !selectedTransfer();
     walkButton.disabled = !state.walking && (!liveMap || !selectedTransfer());
+    nextMapButton.disabled = !selectedTransfer();
     availableRoutesButton.classList.toggle(
       "active",
       state.routeMode === "available",
@@ -1930,7 +1941,7 @@
   followButton.addEventListener("click", followPlayer);
   fitButton.addEventListener("click", fitMap);
   savePickedButton.addEventListener("click", savePickedTile);
-  mapSelector.addEventListener("change", () => loadPreviewMap(mapSelector.value));
+  showMapButton.addEventListener("click", () => loadPreviewMap(mapSelector.value));
   routeButton.addEventListener("click", () => {
     const route = buildRoute(selectedTransfer());
     if (!route) {
@@ -1942,6 +1953,15 @@
     statusText.textContent =
       "Route to Map " + route.marker.toMapId + " via Event " + route.marker.id + ".";
     render();
+  });
+  nextMapButton.addEventListener("click", () => {
+    const marker = selectedTransfer();
+    if (!marker) {
+      statusText.textContent = "Select an active transfer event first.";
+      return;
+    }
+    mapSelector.value = String(marker.toMapId);
+    loadPreviewMap(marker.toMapId);
   });
   walkButton.addEventListener("click", startWalking);
   canvas.addEventListener("click", selectAt);
