@@ -2003,6 +2003,32 @@
     loadPreviewMap(marker.toMapId);
   });
   walkButton.addEventListener("click", startWalking);
+  [
+    "pointerdown",
+    "pointerup",
+    "pointermove",
+    "pointercancel",
+    "mousedown",
+    "mouseup",
+    "mousemove",
+    "touchstart",
+    "touchend",
+    "touchmove",
+    "touchcancel",
+    "click",
+    "dblclick",
+    "auxclick",
+    "contextmenu",
+  ].forEach((type) => {
+    canvas.addEventListener(
+      type,
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      true,
+    );
+  });
   canvas.addEventListener("click", selectAt);
   canvas.addEventListener(
     "wheel",
