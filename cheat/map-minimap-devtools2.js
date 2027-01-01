@@ -507,7 +507,7 @@
     context.restore();
   }
 
-  function drawCharacterSprite(sprite, x, y, tileSize) {
+  function drawCharacterSprite(sprite, x, y, tileSize, offsetY = 0) {
     if (!sprite || !sprite.bitmap || !sprite._frame) return false;
     const image =
       sprite.bitmap.canvas || sprite.bitmap._canvas || sprite.bitmap._image;
@@ -530,7 +530,7 @@
         frame.width,
         frame.height,
         x - width / 2,
-        footY - height,
+        footY - height + offsetY,
         width,
         height,
       );
@@ -884,7 +884,7 @@
         marker.source._opacity !== 0
       ) {
         try {
-          drawn = drawCharacterSprite(sprite, x, y, view.unit);
+          drawn = drawCharacterSprite(sprite, x, y, view.unit, view.unit * 0.15);
         } catch (_) {
           context.globalAlpha = 1;
         }
