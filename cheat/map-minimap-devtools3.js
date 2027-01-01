@@ -227,6 +227,7 @@
   let clickStartedAt = 0;
   let lastMapIdentity = null;
   let geometrySaveTimer = 0;
+  const frozenEventFrames = new WeakMap();
 
   function saveSettings() {
     try {
@@ -503,7 +504,7 @@
               active: false,
               source: null,
             };
-            if (state.layers.events !== false) markers.push(marker);
+            markers.push(marker);
           });
         });
         return markers;
@@ -556,10 +557,11 @@
         { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events", transfer: "events" }[
           marker.kind
         ] || "events";
-      if (state.layers[layer] !== false) markers.push(marker);
+      if (marker.kind === "transfer" || state.layers[layer] !== false)
+        markers.push(marker);
       return markers;
     }, []);
-    if (state.routeMode === "all" && state.layers.events !== false) {
+    if (state.routeMode === "all") {
       const activeMarkers = markers.filter((marker) => marker.kind === "transfer");
       ((mapData && mapData.events) || []).forEach((data) => {
         if (!data) return;
@@ -728,15 +730,15 @@
   }
 
   function drawEventCells(view, markers) {
-    if (!state.showEvents) return;
     context.save();
     markers.forEach((marker) => {
+      if (marker.kind !== "transfer" && !state.showEvents) return;
       const x = view.ox + Math.floor(marker.x) * view.unit;
       const y = view.oy + Math.floor(marker.y) * view.unit;
       context.fillStyle = marker.kind === "transfer"
         ? marker.active === false
-          ? "rgba(251,146,60,.12)"
-          : "rgba(251,146,60,.28)"
+          ? "rgba(251,146,60,.18)"
+          : "rgba(251,146,60,.32)"
         : "rgba(251,191,36,.2)";
       context.strokeStyle = marker.kind === "transfer"
         ? marker.active === false
@@ -773,11 +775,41 @@
     context.restore();
   }
 
-  function drawCharacterSprite(sprite, x, y, tileSize, offsetY = 0) {
+  function frozenEventFrame(sprite) {
+    if (!sprite || !sprite._character || sprite._character === game.$gamePlayer)
+      return null;
+    const character = sprite._character;
+    const frame = sprite._frame;
+    if (!frame || frame.width <= 0 || frame.height <= 0 || !sprite.bitmap)
+      return null;
+    const current = frozenEventFrames.get(character);
+    if (!current || current.bitmap !== sprite.bitmap || current.page !== character._pageIndex) {
+      const snapshot = {
+        bitmap: sprite.bitmap,
+        page: character._pageIndex,
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+      };
+      frozenEventFrames.set(character, snapshot);
+      return snapshot;
+    }
+    return current;
+  }
+
+  function drawCharacterSprite(
+    sprite,
+    x,
+    y,
+    tileSize,
+    offsetY = 0,
+    frameOverride = null,
+  ) {
     if (!sprite || !sprite.bitmap || !sprite._frame) return false;
     const image =
       sprite.bitmap.canvas || sprite.bitmap._canvas || sprite.bitmap._image;
-    const frame = sprite._frame;
+    const frame = frameOverride || sprite._frame;
     if (!image || frame.width <= 0 || frame.height <= 0) return false;
     const height = tileSize * 1.05;
     const width = height * (frame.width / frame.height);
@@ -1429,7 +1461,14 @@
         marker.source._opacity !== 0
       ) {
         try {
-          drawn = drawCharacterSprite(sprite, x, y, view.unit, view.unit * 0.15);
+          drawn = drawCharacterSprite(
+            sprite,
+            x,
+            y,
+            view.unit,
+            view.unit * 0.15,
+            frozenEventFrame(sprite),
+          );
         } catch (_) {
           context.globalAlpha = 1;
         }
