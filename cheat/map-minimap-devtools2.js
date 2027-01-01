@@ -40,7 +40,7 @@
     treasures: true,
     events: true,
     labels: false,
-    grid: false,
+    grid: true,
   };
   const layerLabels = {
     background: "Map background",
@@ -77,7 +77,10 @@
     showLegend: false,
     showEvents: savedSettings.showEvents === true,
     showFigures: savedSettings.showFigures !== false,
-    dimBlocked: savedSettings.dimBlocked !== false,
+    dimBlocked:
+      savedSettings.visualStyleVersion === 2
+        ? savedSettings.dimBlocked !== false
+        : false,
     savedTiles: Array.isArray(savedSettings.savedTiles)
       ? savedSettings.savedTiles
       : [],
@@ -206,6 +209,7 @@
           showEvents: state.showEvents,
           showFigures: state.showFigures,
           dimBlocked: state.dimBlocked,
+          visualStyleVersion: 2,
           savedTiles: state.savedTiles,
           geometry: state.geometry,
         }),
@@ -511,6 +515,7 @@
     if (!image || frame.width <= 0 || frame.height <= 0) return false;
     const height = tileSize * 1.05;
     const width = height * (frame.width / frame.height);
+    const footY = y + tileSize * 0.5;
     try {
       context.globalAlpha =
         (sprite._character && sprite._character._opacity !== undefined
@@ -525,7 +530,7 @@
         frame.width,
         frame.height,
         x - width / 2,
-        y - height,
+        footY - height,
         width,
         height,
       );
