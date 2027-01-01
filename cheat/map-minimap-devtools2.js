@@ -66,8 +66,9 @@
   const state = {
     zoom: Number.isFinite(savedSettings.zoom)
       ? Math.max(1, Math.min(64, savedSettings.zoom))
-      : 1,
-    follow: savedSettings.follow !== false,
+      : 1.06,
+    follow: savedSettings.follow === true,
+    fitView: savedSettings.fitView !== false,
     center: null,
     mode: savedSettings.mode === "radar" ? "radar" : "realistic",
     drawer: "",
@@ -200,6 +201,7 @@
         JSON.stringify({
           zoom: state.zoom,
           follow: state.follow,
+          fitView: state.fitView,
           mode: state.mode,
           showEvents: state.showEvents,
           showFigures: state.showFigures,
@@ -359,11 +361,11 @@
   function cameraFor(width, height, map, player) {
     const mapWidth = Math.max(1, Number(map.width) || 1);
     const mapHeight = Math.max(1, Number(map.height) || 1);
-    const zoom = Math.max(1, Math.min(64, state.zoom));
+    const zoom = state.fitView ? 1.06 : Math.max(1, Math.min(64, state.zoom));
     const unit = Math.min(width / mapWidth, height / mapHeight) * zoom;
-    const center = state.follow || !state.center
+    const center = state.follow
       ? { x: player.x + 0.5, y: player.y + 0.5 }
-      : state.center;
+      : state.center || { x: mapWidth / 2, y: mapHeight / 2 };
     const bound = (value, total, span) =>
       span >= total ? total / 2 : Math.max(span / 2, Math.min(total - span / 2, value));
     const x = bound(center.x, mapWidth, width / unit);
@@ -377,7 +379,7 @@
       unit,
       x,
       y,
-      ox: width / 2 - x * unit,
+      ox: width / 2 - x * unit - (state.fitView ? width * 0.033 : 0),
       oy: height / 2 - y * unit,
     };
   }
@@ -911,7 +913,7 @@
       Math.floor(player.y) +
       " · " +
       (base ? "Live map artwork" : "Passability radar");
-    zoomText.textContent = Math.round(state.zoom * 100) + "%";
+    zoomText.textContent = Math.round(view.zoom * 100) + "%";
     followButton.classList.toggle("active", state.follow);
     eventsButton.classList.toggle("active", state.showEvents);
     figuresButton.classList.toggle("active", state.showFigures);
@@ -1030,6 +1032,7 @@
             }
             state.selection = { x: tile.x, y: tile.y, marker: null };
             state.follow = false;
+            state.fitView = false;
             state.center = { x: tile.x + 0.5, y: tile.y + 0.5 };
             state.zoom = Math.max(state.zoom, 2);
             closeDrawer();
@@ -1108,6 +1111,7 @@
       button.addEventListener("click", () => {
         state.selection = { x: Math.floor(marker.x), y: Math.floor(marker.y), marker };
         state.follow = false;
+        state.fitView = false;
         state.center = { x: marker.x + 0.5, y: marker.y + 0.5 };
         state.zoom = Math.max(state.zoom, 2);
         closeDrawer();
@@ -1214,6 +1218,7 @@
       player.locate(x, y);
       if (typeof player.refresh === "function") player.refresh();
       state.follow = true;
+      state.fitView = false;
       state.center = null;
       state.frame.player.x = x;
       state.frame.player.y = y;
@@ -1250,22 +1255,22 @@
 
   function zoomBy(factor) {
     state.follow = false;
+    state.fitView = false;
     state.zoom = Math.max(1, Math.min(64, state.zoom * factor));
     saveSettings();
     render();
   }
   function fitMap() {
-    state.zoom = 1;
+    state.zoom = 1.06;
     state.follow = false;
-    state.center = {
-      x: Number(game.$dataMap.width) / 2,
-      y: Number(game.$dataMap.height) / 2,
-    };
+    state.center = null;
+    state.fitView = true;
     saveSettings();
     render();
   }
   function followPlayer() {
     state.follow = true;
+    state.fitView = false;
     state.center = null;
     saveSettings();
     render();
@@ -1284,6 +1289,7 @@
     else if (state.camera && /^Arrow/.test(event.key)) {
       event.preventDefault();
       state.follow = false;
+      state.fitView = false;
       const step = Math.max(1, 24 / state.camera.unit);
       const direction = {
         ArrowLeft: [-step, 0],
