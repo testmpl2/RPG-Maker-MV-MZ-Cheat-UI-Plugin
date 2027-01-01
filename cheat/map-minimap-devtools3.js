@@ -81,6 +81,7 @@
     previewMapId: null,
     previewMaps: {},
     loadingMapId: null,
+    routeMode: "available",
     route: null,
     walking: null,
     showLegend: false,
@@ -162,6 +163,8 @@
   const mapTools = node("div", "mm-map-tools");
   const modeButton = node("button", "mm-button", "Game artwork");
   const mapSelector = node("select", "mm-map-select");
+  const availableRoutesButton = node("button", "mm-button active", "Available routes");
+  const allRoutesButton = node("button", "mm-button", "All routes");
   const routeButton = node("button", "mm-button", "Route");
   const walkButton = node("button", "mm-button", "Walk route");
   const eventsButton = node("button", "mm-button", "Show events");
@@ -178,6 +181,8 @@
   const zoomText = node("span");
   mapTools.append(
     mapSelector,
+    availableRoutesButton,
+    allRoutesButton,
     modeButton,
     routeButton,
     walkButton,
@@ -435,46 +440,62 @@
       return ((mapData && mapData.events) || []).reduce((markers, data) => {
         if (!data) return markers;
         const pages = data.pages || [];
-        let page = null;
-        let transferCommand = null;
-        for (let index = pages.length - 1; index >= 0 && !transferCommand; index -= 1) {
-          const commands = (pages[index] && pages[index].list) || [];
-          transferCommand = commands.find((command) => {
+        const displayPage = pages[pages.length - 1];
+        if (displayPage) {
+          const pseudoEvent = {
+            _eventId: data.id,
+            _characterName:
+              displayPage.image && displayPage.image.characterName,
+            _trigger: displayPage.trigger,
+            page: () => displayPage,
+          };
+          const kind = eventKind(pseudoEvent);
+          if (kind !== "transfer") {
+            const layer =
+              { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events" }[
+                kind
+              ] || "events";
+            if (state.layers[layer] !== false) {
+              markers.push({
+                id: Number(data.id) || 0,
+                key: String(data.id),
+                x: Number(data.x) || 0,
+                y: Number(data.y) || 0,
+                name: String(data.name || "Event " + data.id),
+                kind,
+                source: null,
+              });
+            }
+          }
+        }
+        if (state.routeMode === "available") return markers;
+        pages.forEach((page, pageIndex) => {
+          ((page && page.list) || []).forEach((command, commandIndex) => {
             const parameters = command && command.parameters;
-            return (
-              command &&
-              command.code === 201 &&
-              Number(parameters && parameters[0]) === 0 &&
-              Number(parameters && parameters[1]) > 0
-            );
+            if (
+              !command ||
+              command.code !== 201 ||
+              Number(parameters && parameters[0]) !== 0 ||
+              Number(parameters && parameters[1]) <= 0
+            )
+              return;
+            const marker = {
+              id: Number(data.id) || 0,
+              page: pageIndex,
+              commandIndex,
+              key: [data.id, pageIndex, commandIndex, parameters[1]].join(":"),
+              x: Number(data.x) || 0,
+              y: Number(data.y) || 0,
+              name: String(data.name || "Event " + data.id),
+              kind: "transfer",
+              toMapId: Number(command.parameters[1]),
+              trigger: Number(page.trigger),
+              active: false,
+              source: null,
+            };
+            if (state.layers.events !== false) markers.push(marker);
           });
-          if (transferCommand) page = pages[index];
-        }
-        const activePage = page || pages[pages.length - 1];
-        if (!activePage) return markers;
-        const pseudoEvent = {
-          _eventId: data.id,
-          _characterName: activePage.image && activePage.image.characterName,
-          _trigger: activePage.trigger,
-          page: () => activePage,
-        };
-        const marker = {
-          id: Number(data.id) || 0,
-          x: Number(data.x) || 0,
-          y: Number(data.y) || 0,
-          name: String(data.name || "Event " + data.id),
-          kind: eventKind(pseudoEvent),
-          source: pseudoEvent,
-        };
-        if (marker.kind === "transfer") {
-          marker.toMapId = Number(transferCommand.parameters[1]);
-          marker.trigger = Number(activePage.trigger);
-        }
-        const layer =
-          { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events", transfer: "events" }[
-            marker.kind
-          ] || "events";
-        if (state.layers[layer] !== false) markers.push(marker);
+        });
         return markers;
       }, []);
     }
@@ -482,7 +503,7 @@
       typeof game.$gameMap.events === "function"
         ? game.$gameMap.events()
         : game.$gameMap._events || [];
-    return events.reduce((markers, event) => {
+    const markers = events.reduce((markers, event) => {
       if (!event || event._erased || event._pageIndex === -1) return markers;
       const x = Number.isFinite(event._realX) ? event._realX : event.x;
       const y = Number.isFinite(event._realY) ? event._realY : event.y;
@@ -498,6 +519,7 @@
         game.$dataMap.events[id];
       const marker = {
         id,
+        key: String(id),
         x,
         y,
         name: String((data && data.name) || "Event " + id),
@@ -517,6 +539,8 @@
         });
         marker.toMapId = Number(command.parameters[1]);
         marker.trigger = Number(event._trigger);
+        marker.active = true;
+        marker.page = Number(event._pageIndex);
       }
       const layer =
         { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events", transfer: "events" }[
@@ -525,6 +549,49 @@
       if (state.layers[layer] !== false) markers.push(marker);
       return markers;
     }, []);
+    if (state.routeMode === "all" && state.layers.events !== false) {
+      const activeMarkers = markers.filter((marker) => marker.kind === "transfer");
+      ((mapData && mapData.events) || []).forEach((data) => {
+        if (!data) return;
+        (data.pages || []).forEach((page, pageIndex) => {
+          ((page && page.list) || []).forEach((command, commandIndex) => {
+            const parameters = command && command.parameters;
+            if (
+              !command ||
+              command.code !== 201 ||
+              Number(parameters && parameters[0]) !== 0 ||
+              Number(parameters && parameters[1]) <= 0
+            )
+              return;
+            const targetMapId = Number(parameters[1]);
+            if (
+              activeMarkers.some(
+                (marker) =>
+                  marker.id === Number(data.id) &&
+                  marker.toMapId === targetMapId &&
+                  marker.page === pageIndex,
+              )
+            )
+              return;
+            markers.push({
+              id: Number(data.id) || 0,
+              key: [data.id, pageIndex, commandIndex].join(":"),
+              page: pageIndex,
+              commandIndex,
+              x: Number(data.x) || 0,
+              y: Number(data.y) || 0,
+              name: String(data.name || "Event " + data.id),
+              kind: "transfer",
+              toMapId: targetMapId,
+              trigger: Number(page.trigger),
+              active: false,
+              source: null,
+            });
+          });
+        });
+      });
+    }
+    return markers;
   }
 
   function resize() {
@@ -657,10 +724,14 @@
       const x = view.ox + Math.floor(marker.x) * view.unit;
       const y = view.oy + Math.floor(marker.y) * view.unit;
       context.fillStyle = marker.kind === "transfer"
-        ? "rgba(251,146,60,.28)"
+        ? marker.active === false
+          ? "rgba(251,146,60,.12)"
+          : "rgba(251,146,60,.28)"
         : "rgba(251,191,36,.2)";
       context.strokeStyle = marker.kind === "transfer"
-        ? "rgba(251,146,60,.98)"
+        ? marker.active === false
+          ? "rgba(251,146,60,.55)"
+          : "rgba(251,146,60,.98)"
         : "rgba(251,191,36,.9)";
       context.lineWidth = 1.5;
       context.fillRect(x, y, view.unit, view.unit);
@@ -778,8 +849,9 @@
     return state.frame.markers.find(
       (marker) =>
         marker.kind === "transfer" &&
+        marker.active !== false &&
         state.selection.marker &&
-        marker.id === state.selection.marker.id,
+        marker.key === state.selection.marker.key,
     ) || null;
   }
 
@@ -1392,6 +1464,11 @@
     savePickedButton.disabled = !state.selection;
     routeButton.disabled = !liveMap || !selectedTransfer();
     walkButton.disabled = !state.walking && (!liveMap || !selectedTransfer());
+    availableRoutesButton.classList.toggle(
+      "active",
+      state.routeMode === "available",
+    );
+    allRoutesButton.classList.toggle("active", state.routeMode === "all");
     walkButton.textContent = state.walking ? "Stop walking" : "Walk route";
     routeButton.classList.toggle("active", !!state.route);
     walkButton.classList.toggle("active", !!state.walking);
@@ -1666,16 +1743,17 @@
           " · Y " +
           y +
           (marker ? " · #" + marker.id : "") +
-          (marker && marker.toMapId ? " · → Map " + marker.toMapId : ""),
+          (marker && marker.toMapId ? " · → Map " + marker.toMapId : "") +
+          (marker && marker.active === false ? " · inactive page" : ""),
       ),
     );
     const actions = node("div", "mm-selection-actions");
     if (marker && marker.kind === "transfer") {
       const routeAction = node("button", "mm-button", "Route");
-      routeAction.disabled = !state.frame.liveMap;
+      routeAction.disabled = !state.frame.liveMap || marker.active === false;
       routeAction.addEventListener("click", () => routeButton.click());
       const walkAction = node("button", "mm-button", "Walk");
-      walkAction.disabled = !state.frame.liveMap;
+      walkAction.disabled = !state.frame.liveMap || marker.active === false;
       walkAction.addEventListener("click", () => walkButton.click());
       actions.append(routeAction, walkAction);
     }
@@ -1706,12 +1784,11 @@
         row.kind === "transfer" &&
         Math.floor(row.x) === Math.floor(x) &&
         Math.floor(row.y) === Math.floor(y),
-    ) || (state.frame.markers || []).find(
-      (row) => Math.floor(row.x) === Math.floor(x) && Math.floor(row.y) === Math.floor(y),
     );
+    if (!marker) return;
     state.selection = { x: Math.floor(x), y: Math.floor(y), marker };
     state.route =
-      state.frame.liveMap && marker && marker.kind === "transfer"
+      state.frame.liveMap && marker.active !== false
         ? buildRoute(marker)
         : null;
     closeDrawer();
@@ -1814,6 +1891,19 @@
   modeButton.addEventListener("click", () => {
     state.mode = state.mode === "realistic" ? "radar" : "realistic";
     saveSettings();
+    render();
+  });
+  availableRoutesButton.addEventListener("click", () => {
+    state.routeMode = "available";
+    if (state.selection && state.selection.marker.active === false) {
+      state.selection = null;
+      state.route = null;
+      renderSelection();
+    }
+    render();
+  });
+  allRoutesButton.addEventListener("click", () => {
+    state.routeMode = "all";
     render();
   });
   eventsButton.addEventListener("click", () => {
