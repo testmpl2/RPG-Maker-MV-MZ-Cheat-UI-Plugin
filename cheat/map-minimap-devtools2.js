@@ -732,17 +732,29 @@
     if (!images.some(Boolean)) return null;
     const width = mapData.width;
     const height = mapData.height;
+    const tileWidth =
+      typeof map.tileWidth === "function" ? map.tileWidth() : 48;
+    const tileHeight =
+      typeof map.tileHeight === "function" ? map.tileHeight() : 48;
     const scale = Math.max(
       1,
       Math.min(
-        16,
+        48,
         Math.floor(4096 / Math.max(width, height)),
         Math.floor(Math.sqrt(8388608 / (width * height))),
       ),
     );
-    const cacheKey = [tilesetId, width, height, images.map(Boolean).join()].join(
-      ":",
-    );
+    const cacheKey = [
+      tilesetId,
+      width,
+      height,
+      tileWidth,
+      tileHeight,
+      scale,
+      state.layers.shadows !== false,
+      state.layers.upperTiles !== false,
+      images.map(Boolean).join(),
+    ].join(":");
     if (
       !localArtworkCache ||
       localArtworkCache.map !== mapData ||
@@ -793,6 +805,8 @@
 
   function getArtwork() {
     if (!state.layers.background || state.mode !== "realistic") return null;
+    const localArtwork = renderLocalArtwork();
+    if (localArtwork) return localArtwork;
     const renderer = game.__cheatMapArtwork;
     if (renderer && typeof renderer.render === "function") {
       try {
@@ -802,7 +816,7 @@
         // Fall through to the standalone Tilemap renderer.
       }
     }
-    return renderLocalArtwork();
+    return null;
   }
 
   function render() {
