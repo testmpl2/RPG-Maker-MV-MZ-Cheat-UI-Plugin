@@ -1,0 +1,1437 @@
+// Standalone Map / Minimap window for the RPG Maker DevTools console.
+// Standalone DevTools map/minimap based on the v2.3.0 MV bundle.
+// Paste again or press Escape to close. Double-clicking a tile moves the player.
+(() => {
+  const key = "__mapMinimapDevtoolsWindow2";
+  const storageKey = "map-minimap-devtools2";
+  if (window[key]) {
+    window[key]();
+    return;
+  }
+
+  const game = window;
+  if (!game.$gameMap || !game.$gamePlayer || !game.$dataMap) {
+    console.warn("Open a saved game map before starting the map preview.");
+    return;
+  }
+
+  const colors = {
+    actor: "#34d399",
+    saved: "#fbbf24",
+    npc: "#38bdf8",
+    enemy: "#fb7185",
+    treasure: "#fbbf24",
+    event: "#c4b5fd",
+  };
+  const glyphs = {
+    actor: "P",
+    saved: "S",
+    npc: "N",
+    enemy: "!",
+    treasure: "+",
+    event: "?",
+  };
+  const layerDefaults = {
+    background: true,
+    sprites: true,
+    player: true,
+    npcs: true,
+    enemies: true,
+    treasures: true,
+    events: true,
+    labels: false,
+    grid: false,
+  };
+  const layerLabels = {
+    background: "Map background",
+    sprites: "Actual NPC / event sprites",
+    player: "Player marker",
+    npcs: "NPCs",
+    enemies: "Enemies",
+    treasures: "Items / treasure",
+    events: "Other events",
+    labels: "Event names / IDs",
+    grid: "Grid",
+  };
+  function readSavedSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+      return saved && typeof saved === "object" ? saved : {};
+    } catch (error) {
+      console.warn("Could not read standalone map preview settings.", error);
+      return {};
+    }
+  }
+  const savedSettings = readSavedSettings();
+  const state = {
+    zoom: Number.isFinite(savedSettings.zoom)
+      ? Math.max(1, Math.min(64, savedSettings.zoom))
+      : 1,
+    follow: savedSettings.follow !== false,
+    center: null,
+    mode: savedSettings.mode === "radar" ? "radar" : "realistic",
+    drawer: "",
+    search: "",
+    selection: null,
+    showLegend: false,
+    showEvents: savedSettings.showEvents === true,
+    showFigures: savedSettings.showFigures !== false,
+    dimBlocked: savedSettings.dimBlocked !== false,
+    savedTiles: Array.isArray(savedSettings.savedTiles)
+      ? savedSettings.savedTiles
+      : [],
+    geometry: savedSettings.geometry || null,
+    layers: Object.assign({}, layerDefaults),
+    frame: null,
+    camera: null,
+    drag: null,
+    suppressClickUntil: 0,
+  };
+  const node = (tag, className, text) => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+
+  const root = node("section", "mm-window");
+  const style = node("style");
+  style.textContent = `
+    .mm-window,.mm-window *{box-sizing:border-box}
+    .mm-window{position:fixed;z-index:2147483647;display:flex;flex-direction:column;min-width:520px;min-height:360px;max-width:98vw;max-height:98vh;overflow:hidden;resize:both;color:#e2e8f0;background:#111923;border:1px solid #334155;border-radius:12px;box-shadow:0 24px 80px #000b;font:13px/1.45 system-ui,sans-serif}
+    .mm-header{display:flex;align-items:center;gap:10px;min-height:54px;padding:8px 14px;background:#182330;border-bottom:1px solid #334155;cursor:move;touch-action:none}
+    .mm-header-title{font-size:15px;font-weight:700;color:#f8fafc}.mm-live{padding:2px 7px;border:1px solid #0f766e;border-radius:999px;color:#5eead4;font-size:10px;font-weight:700;letter-spacing:.08em}
+    .mm-header-actions{display:flex;gap:6px;margin-left:auto}
+    .mm-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 10px;color:#dbeafe;background:#202d3b;border:1px solid #405166;border-radius:6px;font:inherit;cursor:pointer}
+    .mm-button:hover,.mm-button.active{background:#2b4354;border-color:#38bdf8;color:#fff}.mm-button:focus-visible,.mm-window input:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+    .mm-main{position:relative;display:flex;flex:1;min-height:0;background:#101923}
+    .mm-map-wrap{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+    .mm-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}.mm-canvas:active{cursor:grabbing}
+    .mm-map-name{position:absolute;top:14px;left:16px;padding:7px 10px;background:#101923d9;border:1px solid #475569;border-radius:6px;font-weight:600;pointer-events:none}
+    .mm-map-tools{position:absolute;top:12px;right:14px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:75%}
+    .mm-navigation{position:absolute;right:14px;bottom:46px;display:flex;flex-direction:column;gap:5px;padding:5px;background:#101923d9;border:1px solid #475569;border-radius:8px}
+    .mm-navigation .mm-button{width:36px;padding:4px}
+    .mm-status{position:absolute;right:14px;bottom:12px;left:14px;display:flex;justify-content:space-between;gap:12px;color:#cbd5e1;text-shadow:0 1px 2px #000;background:#101923c9;padding:5px 9px;border-radius:5px;pointer-events:none}
+    .mm-drawer{position:absolute;top:0;right:0;bottom:0;width:min(330px,42%);overflow:auto;padding:14px;background:#17212dF5;border-left:1px solid #405166;box-shadow:-10px 0 30px #0005}
+    .mm-drawer-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:14px;font-weight:700}
+    .mm-input{width:100%;min-height:36px;padding:7px 9px;color:#f8fafc;background:#0f172a;border:1px solid #475569;border-radius:5px;font:inherit}
+    .mm-list{display:grid;gap:5px;margin-top:10px}.mm-result{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;width:100%;padding:8px;text-align:left;color:#e2e8f0;background:#202d3b;border:1px solid #334155;border-radius:6px;cursor:pointer}
+    .mm-result:hover{border-color:#38bdf8}.mm-result-kind{font-size:10px;font-weight:700;text-transform:uppercase}.mm-result-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mm-result-meta{grid-column:2;color:#94a3b8;font-size:11px}
+    .mm-toggle{display:flex;align-items:center;gap:8px;min-height:32px;color:#dbe4ee}.mm-toggle input{accent-color:#38bdf8}
+    .mm-help{margin:12px 0 0;color:#94a3b8;font-size:11px;line-height:1.5}
+    .mm-legend{position:absolute;top:60px;left:14px;display:grid;gap:5px;padding:9px 11px;background:#101923e8;border:1px solid #475569;border-radius:6px;pointer-events:none}
+    .mm-legend-row{display:flex;align-items:center;gap:7px;font-size:11px}.mm-legend-dot{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;color:#111827;font-size:10px;font-weight:800}
+    .mm-selection{position:absolute;left:14px;bottom:44px;max-width:min(360px,60%);padding:10px 12px;background:#17212df5;border:1px solid #64748b;border-radius:8px;box-shadow:0 8px 24px #0006}
+    .mm-selection strong,.mm-selection span{display:block}.mm-selection-kind{font-size:10px;font-weight:700;text-transform:uppercase}.mm-selection small{color:#94a3b8}
+    .mm-selection-actions{display:flex;gap:6px;margin-top:8px}
+    .mm-empty{padding:10px;color:#94a3b8}
+    @media(max-width:700px){.mm-window{min-width:0!important;width:96vw!important;height:96vh!important;left:2vw!important;top:2vh!important}.mm-header{flex-wrap:wrap}.mm-header-actions{width:100%;margin:0}.mm-button{padding:4px 7px}.mm-drawer{width:min(300px,75%)}}
+  `;
+  const header = node("header", "mm-header");
+  const heading = node("strong", "mm-header-title", "Map / Minimap");
+  const liveBadge = node("span", "mm-live", "LIVE");
+  const headerActions = node("div", "mm-header-actions");
+  const findButton = node("button", "mm-button", "⌕ Find");
+  const layersButton = node("button", "mm-button", "▤ Layers");
+  const settingsButton = node("button", "mm-button", "⚙ Settings");
+  const savePickedButton = node("button", "mm-button", "Save tile");
+  const closeButton = node("button", "mm-button", "Close");
+  const main = node("main", "mm-main");
+  const mapWrap = node("div", "mm-map-wrap");
+  const canvas = node("canvas", "mm-canvas");
+  canvas.tabIndex = 0;
+  canvas.setAttribute(
+    "aria-label",
+    "Interactive game map. Drag to pan, scroll to zoom. Click a tile to inspect.",
+  );
+  const mapName = node("div", "mm-map-name", "Map");
+  const mapTools = node("div", "mm-map-tools");
+  const modeButton = node("button", "mm-button", "Game artwork");
+  const eventsButton = node("button", "mm-button", "Show events");
+  const figuresButton = node("button", "mm-button", "Show characters");
+  const blockedButton = node("button", "mm-button", "Dim blocked");
+  const legendButton = node("button", "mm-button", "Legend");
+  const navigation = node("div", "mm-navigation");
+  const zoomIn = node("button", "mm-button", "+");
+  const zoomOut = node("button", "mm-button", "−");
+  const followButton = node("button", "mm-button", "F");
+  const fitButton = node("button", "mm-button", "□");
+  const status = node("footer", "mm-status");
+  const statusText = node("span");
+  const zoomText = node("span");
+  mapTools.append(
+    modeButton,
+    eventsButton,
+    figuresButton,
+    blockedButton,
+    legendButton,
+  );
+  navigation.append(zoomIn, zoomOut, followButton, fitButton);
+  status.append(statusText, zoomText);
+  mapWrap.append(canvas, mapName, mapTools, navigation, status);
+  headerActions.append(
+    findButton,
+    layersButton,
+    settingsButton,
+    savePickedButton,
+    closeButton,
+  );
+  header.append(heading, liveBadge, headerActions);
+  main.append(mapWrap);
+  root.append(style, header, main);
+  document.body.appendChild(root);
+
+  const context = canvas.getContext("2d");
+  if (!context) {
+    root.remove();
+    console.warn("Canvas is unavailable; map window was not started.");
+    return;
+  }
+  let timer = 0;
+  let resizeObserver = null;
+  let clickStartedAt = 0;
+  let lastMapIdentity = null;
+  let geometrySaveTimer = 0;
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          zoom: state.zoom,
+          follow: state.follow,
+          mode: state.mode,
+          showEvents: state.showEvents,
+          showFigures: state.showFigures,
+          dimBlocked: state.dimBlocked,
+          savedTiles: state.savedTiles,
+          geometry: state.geometry,
+        }),
+      );
+    } catch (error) {
+      console.warn("Could not save standalone map preview settings.", error);
+    }
+  }
+
+  function saveGeometry() {
+    const rect = root.getBoundingClientRect();
+    state.geometry = {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+    window.clearTimeout(geometrySaveTimer);
+    geometrySaveTimer = window.setTimeout(saveSettings, 250);
+  }
+
+  function applyGeometry() {
+    const width = Math.min(
+      Math.max(520, Number(state.geometry && state.geometry.width) || Math.round(window.innerWidth * 0.92)),
+      window.innerWidth - 12,
+    );
+    const height = Math.min(
+      Math.max(360, Number(state.geometry && state.geometry.height) || Math.round(window.innerHeight * 0.9)),
+      window.innerHeight - 12,
+    );
+    const x = Math.max(
+      6,
+      Math.min(
+        Number.isFinite(state.geometry && state.geometry.x)
+          ? state.geometry.x
+          : Math.round((window.innerWidth - width) / 2),
+        window.innerWidth - width - 6,
+      ),
+    );
+    const y = Math.max(
+      6,
+      Math.min(
+        Number.isFinite(state.geometry && state.geometry.y)
+          ? state.geometry.y
+          : Math.round((window.innerHeight - height) / 2),
+        window.innerHeight - height - 6,
+      ),
+    );
+    Object.assign(root.style, {
+      left: x + "px",
+      top: y + "px",
+      width: width + "px",
+      height: height + "px",
+    });
+  }
+
+  function getMapName() {
+    const id =
+      typeof game.$gameMap.mapId === "function" ? game.$gameMap.mapId() : 0;
+    return String(
+      (game.$dataMapInfos &&
+        game.$dataMapInfos[id] &&
+        game.$dataMapInfos[id].name) ||
+        (typeof game.$gameMap.displayName === "function" &&
+          game.$gameMap.displayName()) ||
+        "Map " + id,
+    );
+  }
+
+  function eventKind(event) {
+    let page = null;
+    try {
+      page = typeof event.page === "function" ? event.page() : null;
+    } catch (_) {
+      page = null;
+    }
+    const commands = (page && page.list) || [];
+    if (commands.some((command) => command && command.code === 301))
+      return "enemy";
+    if (
+      commands.some(
+        (command) =>
+          command &&
+          command.code >= 125 &&
+          command.code <= 128 &&
+          command.parameters &&
+          command.parameters[command.code === 125 ? 0 : 1] === 0,
+      )
+    )
+      return "treasure";
+    let characterName = event._characterName || "";
+    try {
+      if (typeof event.characterName === "function")
+        characterName = event.characterName();
+    } catch (_) {
+      characterName = "";
+    }
+    return characterName ? "npc" : "event";
+  }
+
+  function getMarkers() {
+    const events =
+      typeof game.$gameMap.events === "function"
+        ? game.$gameMap.events()
+        : game.$gameMap._events || [];
+    return events.reduce((markers, event) => {
+      if (!event || event._erased || event._pageIndex === -1) return markers;
+      const x = Number.isFinite(event._realX) ? event._realX : event.x;
+      const y = Number.isFinite(event._realY) ? event._realY : event.y;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return markers;
+      const id =
+        Number(
+          event._eventId ||
+            (typeof event.eventId === "function" ? event.eventId() : 0),
+        ) || 0;
+      const data =
+        game.$dataMap &&
+        game.$dataMap.events &&
+        game.$dataMap.events[id];
+      const marker = {
+        id,
+        x,
+        y,
+        name: String((data && data.name) || "Event " + id),
+        kind: eventKind(event),
+        source: event,
+      };
+      const layer =
+        { npc: "npcs", enemy: "enemies", treasure: "treasures", event: "events" }[
+          marker.kind
+        ] || "events";
+      if (state.layers[layer] !== false) markers.push(marker);
+      return markers;
+    }, []);
+  }
+
+  function resize() {
+    const rect = mapWrap.getBoundingClientRect();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    if (
+      canvas.width !== Math.round(width * dpr) ||
+      canvas.height !== Math.round(height * dpr)
+    ) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state.frame) render();
+  }
+
+  function cameraFor(width, height, map, player) {
+    const mapWidth = Math.max(1, Number(map.width) || 1);
+    const mapHeight = Math.max(1, Number(map.height) || 1);
+    const zoom = Math.max(1, Math.min(64, state.zoom));
+    const unit = Math.min(width / mapWidth, height / mapHeight) * zoom;
+    const center = state.follow || !state.center
+      ? { x: player.x + 0.5, y: player.y + 0.5 }
+      : state.center;
+    const bound = (value, total, span) =>
+      span >= total ? total / 2 : Math.max(span / 2, Math.min(total - span / 2, value));
+    const x = bound(center.x, mapWidth, width / unit);
+    const y = bound(center.y, mapHeight, height / unit);
+    return {
+      width,
+      height,
+      mapWidth,
+      mapHeight,
+      zoom,
+      unit,
+      x,
+      y,
+      ox: width / 2 - x * unit,
+      oy: height / 2 - y * unit,
+    };
+  }
+
+  function drawRadar(view) {
+    const map = game.$gameMap;
+    const startX = Math.max(0, Math.floor(-view.ox / view.unit));
+    const endX = Math.min(
+      view.mapWidth,
+      Math.ceil((view.width - view.ox) / view.unit),
+    );
+    const startY = Math.max(0, Math.floor(-view.oy / view.unit));
+    const endY = Math.min(
+      view.mapHeight,
+      Math.ceil((view.height - view.oy) / view.unit),
+    );
+    for (let y = startY; y < endY; y++) {
+      for (let x = startX; x < endX; x++) {
+        let walkable = true;
+        if (typeof map.isPassable === "function") {
+          walkable = [2, 4, 6, 8].some((direction) => {
+            try {
+              return map.isPassable(x, y, direction);
+            } catch (_) {
+              return true;
+            }
+          });
+        }
+        context.fillStyle = walkable ? "#52647a" : "#1d2838";
+        context.fillRect(
+          view.ox + x * view.unit,
+          view.oy + y * view.unit,
+          view.unit + 0.5,
+          view.unit + 0.5,
+        );
+      }
+    }
+  }
+
+  function drawBlockedCells(view) {
+    const map = game.$gameMap;
+    if (
+      !state.dimBlocked ||
+      typeof map.isPassable !== "function" ||
+      view.unit < 2
+    )
+      return;
+    const left = Math.max(0, Math.floor(-view.ox / view.unit));
+    const right = Math.min(
+      view.mapWidth,
+      Math.ceil((view.width - view.ox) / view.unit),
+    );
+    const top = Math.max(0, Math.floor(-view.oy / view.unit));
+    const bottom = Math.min(
+      view.mapHeight,
+      Math.ceil((view.height - view.oy) / view.unit),
+    );
+    context.fillStyle = "rgba(0,0,0,.42)";
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        let walkable = false;
+        for (const direction of [2, 4, 6, 8]) {
+          try {
+            if (map.isPassable(x, y, direction)) {
+              walkable = true;
+              break;
+            }
+          } catch (error) {
+            console.warn("Could not inspect map passability.", error);
+            state.dimBlocked = false;
+            saveSettings();
+            return;
+          }
+        }
+        if (!walkable)
+          context.fillRect(
+            view.ox + x * view.unit,
+            view.oy + y * view.unit,
+            view.unit + 0.5,
+            view.unit + 0.5,
+          );
+      }
+    }
+  }
+
+  function drawEventCells(view, markers) {
+    if (!state.showEvents) return;
+    context.save();
+    markers.forEach((marker) => {
+      const x = view.ox + Math.floor(marker.x) * view.unit;
+      const y = view.oy + Math.floor(marker.y) * view.unit;
+      context.fillStyle = "rgba(251,191,36,.2)";
+      context.strokeStyle = "rgba(251,191,36,.9)";
+      context.lineWidth = 1.5;
+      context.fillRect(x, y, view.unit, view.unit);
+      context.strokeRect(x + 0.75, y + 0.75, view.unit - 1.5, view.unit - 1.5);
+    });
+    context.restore();
+  }
+
+  function drawBadge(marker, x, y, scale) {
+    const radius = 8 * scale;
+    context.save();
+    context.translate(x, y);
+    context.beginPath();
+    context.moveTo(0, radius + 5);
+    context.lineTo(-radius * 0.8, radius * 0.6);
+    context.quadraticCurveTo(-radius * 1.5, -radius, 0, -radius);
+    context.quadraticCurveTo(radius * 1.5, -radius, radius * 0.8, radius * 0.6);
+    context.closePath();
+    context.fillStyle = colors[marker.kind] || colors.event;
+    context.strokeStyle = "#0f172a";
+    context.lineWidth = 2;
+    context.fill();
+    context.stroke();
+    context.fillStyle = "#0f172a";
+    context.font = "bold " + Math.max(8, Math.round(10 * scale)) + "px sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(glyphs[marker.kind] || "?", 0, 0);
+    context.restore();
+  }
+
+  function drawPlayer(view, player) {
+    if (!state.layers.player) return;
+    const x = view.ox + (player.x + 0.5) * view.unit;
+    const y = view.oy + (player.y + 0.5) * view.unit;
+    const radius = 9;
+    context.save();
+    context.translate(x, y);
+    context.rotate(
+      { 2: Math.PI, 4: -Math.PI / 2, 6: Math.PI / 2, 8: 0 }[
+        player.direction
+      ] || 0,
+    );
+    context.beginPath();
+    context.moveTo(0, -radius);
+    context.lineTo(radius * 0.72, radius * 0.8);
+    context.lineTo(0, radius * 0.38);
+    context.lineTo(-radius * 0.72, radius * 0.8);
+    context.closePath();
+    context.fillStyle = "#38bdf8";
+    context.strokeStyle = "#fff";
+    context.lineWidth = 2;
+    context.fill();
+    context.stroke();
+    context.restore();
+  }
+
+  function drawGrid(view) {
+    if (!state.layers.grid || view.unit < 6) return;
+    context.beginPath();
+    context.strokeStyle = "rgba(255,255,255,.18)";
+    context.lineWidth = 1;
+    for (let x = Math.max(0, Math.ceil(-view.ox / view.unit)); x <= Math.min(view.mapWidth, (view.width - view.ox) / view.unit); x++) {
+      const px = view.ox + x * view.unit;
+      context.moveTo(px, Math.max(0, view.oy));
+      context.lineTo(px, Math.min(view.height, view.oy + view.mapHeight * view.unit));
+    }
+    for (let y = Math.max(0, Math.ceil(-view.oy / view.unit)); y <= Math.min(view.mapHeight, (view.height - view.oy) / view.unit); y++) {
+      const py = view.oy + y * view.unit;
+      context.moveTo(Math.max(0, view.ox), py);
+      context.lineTo(Math.min(view.width, view.ox + view.mapWidth * view.unit), py);
+    }
+    context.stroke();
+  }
+
+  function bitmapImage(bitmap) {
+    try {
+      if (!bitmap || (bitmap.isReady && !bitmap.isReady())) return null;
+      return bitmap.canvas || bitmap._canvas || bitmap._image || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function createLocalTilePainter(entry, ctx, scale) {
+    const proto = game.Tilemap && game.Tilemap.prototype;
+    if (!proto || (!proto._drawTile && !proto._addTile)) return null;
+    const painter = Object.create(proto);
+    const tileWidth =
+      typeof game.$gameMap.tileWidth === "function"
+        ? game.$gameMap.tileWidth()
+        : 48;
+    const tileHeight =
+      typeof game.$gameMap.tileHeight === "function"
+        ? game.$gameMap.tileHeight()
+        : 48;
+    Object.defineProperties(painter, {
+      tileWidth: { value: tileWidth },
+      tileHeight: { value: tileHeight },
+      _tileWidth: { value: tileWidth },
+      _tileHeight: { value: tileHeight },
+    });
+    painter.bitmaps = entry.bitmaps;
+    painter.flags = entry.flags;
+    const fill = (x, y, width, height, color) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(
+        (x * scale) / tileWidth,
+        (y * scale) / tileHeight,
+        (width * scale) / tileWidth,
+        (height * scale) / tileHeight,
+      );
+    };
+    const blit = (source, sx, sy, sw, sh, dx, dy, dw, dh) => {
+      const image = bitmapImage(source);
+      if (image)
+        ctx.drawImage(
+          image,
+          sx,
+          sy,
+          sw,
+          sh,
+          (dx * scale) / tileWidth,
+          (dy * scale) / tileHeight,
+          (dw * scale) / tileWidth,
+          (dh * scale) / tileHeight,
+        );
+    };
+    const target = {
+      bltImage: blit,
+      blt: blit,
+      fillRect: fill,
+      addRect(set, sx, sy, dx, dy, width, height) {
+        if (set < 0) fill(dx, dy, width, height, "rgba(0,0,0,.5)");
+        else blit(entry.bitmaps[set], sx, sy, width, height, dx, dy, width, height);
+      },
+    };
+    const drawTileMethod = (mv, mz, value, x, y) => {
+      const method = painter[mv] || painter[mz];
+      if (method) method.call(painter, target, value, x, y);
+    };
+    return {
+      cell(mapData, x, y, frame, layers) {
+        painter.animationFrame = frame;
+        const width = mapData.width;
+        const height = mapData.height;
+        const read = (z, row) => {
+          if (row < 0) {
+            row =
+              mapData.scrollType === 1 || mapData.scrollType === 3
+                ? height - 1
+                : -1;
+          }
+          return row < 0
+            ? 0
+            : mapData.data[(z * height + row) * width + x] || 0;
+        };
+        const ids = [read(0, y), read(1, y), read(2, y), read(3, y)];
+        const upper = [];
+        const dx = x * tileWidth;
+        const dy = y * tileHeight;
+        const tile = (id) => {
+          if (painter.flags[id] & 0x10) upper.push(id);
+          else drawTileMethod("_drawTile", "_addTile", id, dx, dy);
+        };
+        ctx.clearRect(x * scale, y * scale, scale, scale);
+        fill(dx, dy, tileWidth, tileHeight, "#0a0a12");
+        tile(ids[0]);
+        tile(ids[1]);
+        if (layers.shadows !== false)
+          drawTileMethod("_drawShadow", "_addShadow", read(4, y), dx, dy);
+        const above = read(1, y - 1);
+        if (
+          painter.flags[above] & 0x80 &&
+          !(painter.flags[ids[1]] & 0x80) &&
+          !(game.Tilemap.isShadowingTile &&
+            game.Tilemap.isShadowingTile(ids[0]))
+        )
+          drawTileMethod("_drawTableEdge", "_addTableEdge", above, dx, dy);
+        tile(ids[2]);
+        tile(ids[3]);
+        if (layers.upperTiles !== false)
+          upper.forEach((id) =>
+            drawTileMethod("_drawTile", "_addTile", id, dx, dy),
+          );
+        return ids.some((id) => id >= 2048 && id < 2816);
+      },
+    };
+  }
+
+  let localArtworkCache = null;
+  function renderLocalArtwork() {
+    const mapData = game.$dataMap;
+    const map = game.$gameMap;
+    if (
+      !mapData ||
+      !mapData.data ||
+      !map ||
+      !mapData.width ||
+      !mapData.height ||
+      !game.ImageManager ||
+      typeof game.ImageManager.loadTileset !== "function"
+    )
+      return null;
+    const tilesetId =
+      typeof map.tilesetId === "function" ? map.tilesetId() : mapData.tilesetId;
+    const tileset = game.$dataTilesets && game.$dataTilesets[tilesetId];
+    if (!tileset) return null;
+    const names = tileset.tilesetNames || tileset.tileset_names || [];
+    const bitmaps = names.map((name) => {
+      if (!name) return null;
+      try {
+        return game.ImageManager.loadTileset(name);
+      } catch (_) {
+        return null;
+      }
+    });
+    const images = bitmaps.map(bitmapImage);
+    if (!images.some(Boolean)) return null;
+    const width = mapData.width;
+    const height = mapData.height;
+    const scale = Math.max(
+      1,
+      Math.min(
+        16,
+        Math.floor(4096 / Math.max(width, height)),
+        Math.floor(Math.sqrt(8388608 / (width * height))),
+      ),
+    );
+    const cacheKey = [tilesetId, width, height, images.map(Boolean).join()].join(
+      ":",
+    );
+    if (
+      !localArtworkCache ||
+      localArtworkCache.map !== mapData ||
+      localArtworkCache.tiles !== mapData.data ||
+      localArtworkCache.key !== cacheKey ||
+      localArtworkCache.flags !== tileset.flags
+    ) {
+      const art = document.createElement("canvas");
+      art.width = width * scale;
+      art.height = height * scale;
+      const artContext = art.getContext("2d");
+      if (!artContext) return null;
+      artContext.imageSmoothingEnabled = false;
+      const entry = { bitmaps, flags: tileset.flags || [] };
+      const painter = createLocalTilePainter(entry, artContext, scale);
+      if (!painter) return null;
+      const frame = Math.floor(
+        ((game.Graphics && game.Graphics.frameCount) || 0) / 30,
+      );
+      const animated = [];
+      for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+          if (painter.cell(mapData, x, y, frame, state.layers))
+            animated.push({ x, y });
+      localArtworkCache = {
+        map: mapData,
+        tiles: mapData.data,
+        flags: tileset.flags,
+        key: cacheKey,
+        canvas: art,
+        painter,
+        animated,
+        frame,
+      };
+    } else {
+      const frame = Math.floor(
+        ((game.Graphics && game.Graphics.frameCount) || 0) / 30,
+      );
+      if (frame !== localArtworkCache.frame) {
+        localArtworkCache.animated.forEach(({ x, y }) =>
+          localArtworkCache.painter.cell(mapData, x, y, frame, state.layers),
+        );
+        localArtworkCache.frame = frame;
+      }
+    }
+    return localArtworkCache.canvas;
+  }
+
+  function getArtwork() {
+    if (!state.layers.background || state.mode !== "realistic") return null;
+    const renderer = game.__cheatMapArtwork;
+    if (renderer && typeof renderer.render === "function") {
+      try {
+        const image = renderer.render();
+        if (image) return image;
+      } catch (_) {
+        // Fall through to the standalone Tilemap renderer.
+      }
+    }
+    return renderLocalArtwork();
+  }
+
+  function render() {
+    if (!root.isConnected) return;
+    const map = game.$dataMap;
+    const playerObject = game.$gamePlayer;
+    if (!map || !playerObject) {
+      statusText.textContent = "No active map";
+      return;
+    }
+    const rect = mapWrap.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const player = {
+      x: Number.isFinite(playerObject._realX)
+        ? playerObject._realX
+        : Number(playerObject.x) || 0,
+      y: Number.isFinite(playerObject._realY)
+        ? playerObject._realY
+        : Number(playerObject.y) || 0,
+      direction:
+        typeof playerObject.direction === "function"
+          ? playerObject.direction()
+          : playerObject._direction || 2,
+    };
+    if (lastMapIdentity !== map) {
+      lastMapIdentity = map;
+      state.center = null;
+      state.selection = null;
+    }
+    state.frame = { map, player, markers: getMarkers() };
+    const view = cameraFor(width, height, map, player);
+    state.camera = view;
+
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = "#101923";
+    context.fillRect(0, 0, width, height);
+    const base = getArtwork();
+    if (base) {
+      context.imageSmoothingEnabled = false;
+      context.drawImage(
+        base,
+        view.ox,
+        view.oy,
+        view.mapWidth * view.unit,
+        view.mapHeight * view.unit,
+      );
+    } else if (state.layers.background) {
+      drawRadar(view);
+    }
+    drawBlockedCells(view);
+    drawGrid(view);
+    drawEventCells(view, state.frame.markers);
+    const sprites =
+      state.showFigures &&
+      state.layers.sprites &&
+      game.SceneManager &&
+      game.SceneManager._scene &&
+      game.SceneManager._scene._spriteset &&
+      game.SceneManager._scene._spriteset._characterSprites;
+    state.frame.markers.forEach((marker) => {
+      const x = view.ox + (marker.x + 0.5) * view.unit;
+      const y = view.oy + (marker.y + 0.5) * view.unit;
+      if (x < -40 || y < -64 || x > width + 40 || y > height + 64) return;
+      let drawn = false;
+      const sprite =
+        sprites &&
+        sprites.find((candidate) => candidate && candidate._character === marker.source);
+      const image =
+        sprite &&
+        sprite.bitmap &&
+        (sprite.bitmap.canvas || sprite.bitmap._canvas || sprite.bitmap._image);
+      const frame = sprite && sprite._frame;
+      if (
+        image &&
+        frame &&
+        frame.width > 0 &&
+        frame.height > 0 &&
+        marker.source._opacity !== 0
+      ) {
+        try {
+          const spriteWidth = Math.min(view.unit * 1.6, 72);
+          const spriteHeight = Math.min(view.unit * 2.2, 88);
+          context.globalAlpha = (marker.source._opacity || 255) / 255;
+          context.drawImage(
+            image,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            x - spriteWidth / 2,
+            y - spriteHeight,
+            spriteWidth,
+            spriteHeight,
+          );
+          context.globalAlpha = 1;
+          drawn = true;
+        } catch (_) {
+          context.globalAlpha = 1;
+        }
+      }
+      if (!drawn) drawBadge(marker, x, y, Math.max(0.65, Math.min(1.2, view.unit / 24)));
+      if (state.layers.labels) {
+        const label = marker.name + " #" + marker.id;
+        context.font = "11px sans-serif";
+        context.fillStyle = "#0f172ae8";
+        context.fillRect(x + 10, y - 22, Math.min(220, label.length * 7 + 10), 18);
+        context.fillStyle = "#fff";
+        context.fillText(label, x + 15, y - 8, 210);
+      }
+    });
+    if (state.selection) {
+      context.strokeStyle = "#fff";
+      context.lineWidth = 2;
+      context.strokeRect(
+        view.ox + state.selection.x * view.unit,
+        view.oy + state.selection.y * view.unit,
+        view.unit,
+        view.unit,
+      );
+    }
+    drawPlayer(view, player);
+    mapName.textContent = getMapName();
+    statusText.textContent =
+      "You · X " +
+      Math.floor(player.x) +
+      " · Y " +
+      Math.floor(player.y) +
+      " · " +
+      (base ? "Live map artwork" : "Passability radar");
+    zoomText.textContent = Math.round(state.zoom * 100) + "%";
+    followButton.classList.toggle("active", state.follow);
+    eventsButton.classList.toggle("active", state.showEvents);
+    figuresButton.classList.toggle("active", state.showFigures);
+    blockedButton.classList.toggle("active", state.dimBlocked);
+    modeButton.textContent = base ? "Game artwork" : "Radar / passability";
+    savePickedButton.disabled = !state.selection;
+  }
+
+  function addDrawer(name) {
+    closeDrawer();
+    state.drawer = name;
+    const drawer = node(
+      "aside",
+      "mm-drawer",
+    );
+    drawer.setAttribute(
+      "aria-label",
+      name === "find"
+        ? "Find on map"
+        : name === "layers"
+          ? "Map layers"
+          : "Map settings",
+    );
+    const drawerTitle =
+      name === "find"
+        ? "Find on map"
+        : name === "layers"
+          ? "Layers & markers"
+          : "Map settings";
+    const drawerHeader = node("header", "mm-drawer-head");
+    const close = node("button", "mm-button", "×");
+    close.setAttribute("aria-label", "Close map settings");
+    close.addEventListener("click", closeDrawer);
+    drawerHeader.append(node("strong", "", drawerTitle), close);
+    drawer.append(drawerHeader);
+    if (name === "find") {
+      const input = node("input", "mm-input");
+      input.type = "search";
+      input.placeholder = "Name or event ID";
+      input.setAttribute("aria-label", "Name or event ID");
+      input.value = state.search;
+      const results = node("div", "mm-list");
+      input.addEventListener("input", () => {
+        state.search = input.value;
+        renderSearch(results);
+      });
+      drawer.append(input, results);
+      renderSearch(results);
+    } else if (name === "layers") {
+      Object.keys(layerLabels).forEach((key) => {
+        const label = node("label", "mm-toggle");
+        const input = node("input");
+        input.type = "checkbox";
+        input.checked = state.layers[key] !== false;
+        input.addEventListener("change", () => {
+          state.layers[key] = input.checked;
+          render();
+        });
+        row.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") row.click();
+        });
+        label.append(input, node("span", "", layerLabels[key]));
+        drawer.append(label);
+      });
+      drawer.append(
+        node(
+          "p",
+          "mm-help",
+          "Layers affect the standalone preview only. The game itself is unchanged.",
+        ),
+      );
+    } else {
+      const mode = node("select", "mm-input");
+      mode.setAttribute("aria-label", "Map display");
+      [
+        ["realistic", "Game artwork"],
+        ["radar", "Radar / passability"],
+      ].forEach(([value, label]) => {
+        const option = node("option", "", label);
+        option.value = value;
+        mode.appendChild(option);
+      });
+      mode.value = state.mode;
+      mode.addEventListener("change", () => {
+        state.mode = mode.value;
+        saveSettings();
+        render();
+      });
+      drawer.append(node("label", "mm-toggle", "Map display"), mode);
+      const legendToggle = node("button", "mm-button", "Toggle marker legend");
+      legendToggle.addEventListener("click", () => {
+        state.showLegend = !state.showLegend;
+        renderLegend();
+      });
+      drawer.append(legendToggle);
+      drawer.append(node("strong", "mm-help", "Saved DevTools tiles"));
+      const savedList = node("div", "mm-list");
+      if (!state.savedTiles.length) {
+        savedList.append(
+          node("div", "mm-empty", "No tiles saved from this preview yet."),
+        );
+      } else {
+        state.savedTiles.forEach((tile, index) => {
+          const row = node("div", "mm-result");
+          row.setAttribute("role", "button");
+          row.tabIndex = 0;
+          row.append(
+            node("span", "mm-result-name", tile.mapName || "Map " + tile.mapId),
+            node("small", "mm-result-meta", "X " + tile.x + " · Y " + tile.y),
+          );
+          row.addEventListener("click", () => {
+            if (tile.mapId !== game.$gameMap.mapId()) {
+              statusText.textContent =
+                "Saved tile belongs to map " + tile.mapId + ".";
+              return;
+            }
+            state.selection = { x: tile.x, y: tile.y, marker: null };
+            state.follow = false;
+            state.center = { x: tile.x + 0.5, y: tile.y + 0.5 };
+            state.zoom = Math.max(state.zoom, 2);
+            closeDrawer();
+            renderSelection();
+            render();
+          });
+          const remove = node("button", "mm-button", "×");
+          remove.setAttribute("aria-label", "Remove saved tile");
+          remove.addEventListener("click", (event) => {
+            event.stopPropagation();
+            state.savedTiles.splice(index, 1);
+            saveSettings();
+            addDrawer("settings");
+          });
+          row.appendChild(remove);
+          savedList.appendChild(row);
+        });
+      }
+      drawer.appendChild(savedList);
+      drawer.append(
+        node(
+          "p",
+          "mm-help",
+          "Saved tiles are local to this DevTools preview; they do not modify the game's Saved Locations.",
+        ),
+      );
+    }
+    main.appendChild(drawer);
+    [findButton, layersButton, settingsButton].forEach((button) =>
+      button.classList.toggle(
+        "active",
+        (name === "find" && button === findButton) ||
+          (name === "layers" && button === layersButton) ||
+          (name === "settings" && button === settingsButton),
+      ),
+    );
+  }
+
+  function closeDrawer() {
+    const drawer = main.querySelector(".mm-drawer");
+    if (drawer) drawer.remove();
+    state.drawer = "";
+    [findButton, layersButton, settingsButton].forEach((button) =>
+      button.classList.remove("active"),
+    );
+  }
+
+  function renderSearch(results) {
+    results.replaceChildren();
+    const query = state.search.trim().toLowerCase();
+    const rows = (state.frame ? state.frame.markers : [])
+      .filter(
+        (marker) =>
+          !query ||
+          (marker.name + " #" + marker.id).toLowerCase().includes(query),
+      )
+      .slice(0, 40);
+    if (!rows.length) {
+      results.append(node("div", "mm-empty", "No visible events match."));
+      return;
+    }
+    rows.forEach((marker) => {
+      const button = node("button", "mm-result");
+      button.type = "button";
+      const kind = node("span", "mm-result-kind", marker.kind);
+      kind.style.color = colors[marker.kind] || colors.event;
+      button.append(
+        kind,
+        node("span", "mm-result-name", marker.name),
+        node(
+          "small",
+          "mm-result-meta",
+          "#" + marker.id + " · " + Math.floor(marker.x) + ", " + Math.floor(marker.y),
+        ),
+      );
+      button.addEventListener("click", () => {
+        state.selection = { x: Math.floor(marker.x), y: Math.floor(marker.y), marker };
+        state.follow = false;
+        state.center = { x: marker.x + 0.5, y: marker.y + 0.5 };
+        state.zoom = Math.max(state.zoom, 2);
+        closeDrawer();
+        renderSelection();
+        render();
+      });
+      results.appendChild(button);
+    });
+  }
+
+  function renderLegend() {
+    const existing = mapWrap.querySelector(".mm-legend");
+    if (existing) existing.remove();
+    if (!state.showLegend) return;
+    const legend = node("aside", "mm-legend");
+    [
+      ["player", "Player", "#38bdf8", "▶"],
+      ["npc", "NPC", colors.npc, glyphs.npc],
+      ["enemy", "Enemy", colors.enemy, glyphs.enemy],
+      ["treasure", "Treasure", colors.treasure, glyphs.treasure],
+      ["event", "Event", colors.event, glyphs.event],
+    ].forEach(([, label, color, glyph]) => {
+      const row = node("div", "mm-legend-row");
+      const dot = node("span", "mm-legend-dot", glyph);
+      dot.style.background = color;
+      row.append(dot, node("span", "", label));
+      legend.appendChild(row);
+    });
+    mapWrap.appendChild(legend);
+  }
+
+  function renderSelection() {
+    const old = mapWrap.querySelector(".mm-selection");
+    if (old) old.remove();
+    if (!state.selection) return;
+    const { x, y, marker } = state.selection;
+    const card = node("div", "mm-selection");
+    const kind = marker ? marker.kind : "location";
+    const label = marker ? marker.name : "Selected location";
+    const kindLine = node("span", "mm-selection-kind", kind);
+    kindLine.style.color = colors[kind] || "#cbd5e1";
+    card.append(
+      kindLine,
+      node("strong", "", label),
+      node("small", "", "X " + x + " · Y " + y + (marker ? " · #" + marker.id : "")),
+    );
+    const actions = node("div", "mm-selection-actions");
+    const goButton = node("button", "mm-button", "Go here");
+    const saveButton = node("button", "mm-button", "Save tile");
+    goButton.addEventListener("click", goToSelection);
+    saveButton.addEventListener("click", savePickedTile);
+    actions.append(goButton, saveButton);
+    card.appendChild(actions);
+    mapWrap.appendChild(card);
+  }
+
+  function point(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    };
+  }
+
+  function selectAt(event) {
+    if (!state.camera || Date.now() < state.suppressClickUntil) return;
+    const p = point(event);
+    const view = state.camera;
+    const x = (p.x - view.ox) / view.unit;
+    const y = (p.y - view.oy) / view.unit;
+    if (x < 0 || y < 0 || x >= view.mapWidth || y >= view.mapHeight) return;
+    const marker = (state.frame.markers || []).find(
+      (row) => Math.floor(row.x) === Math.floor(x) && Math.floor(row.y) === Math.floor(y),
+    );
+    state.selection = { x: Math.floor(x), y: Math.floor(y), marker };
+    closeDrawer();
+    renderSelection();
+    render();
+  }
+
+  function goToSelection() {
+    if (!state.selection) return;
+    const { x, y } = state.selection;
+    const map = game.$dataMap;
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= map.width ||
+      y >= map.height
+    ) {
+      statusText.textContent = "That position is outside this map.";
+      return;
+    }
+    try {
+      const player = game.$gamePlayer;
+      if (typeof player.locate !== "function") {
+        statusText.textContent = "This game does not expose player.locate().";
+        return;
+      }
+      if (typeof player.direction === "function")
+        player.setDirection(player.direction());
+      player.locate(x, y);
+      if (typeof player.refresh === "function") player.refresh();
+      state.follow = true;
+      state.center = null;
+      state.frame.player.x = x;
+      state.frame.player.y = y;
+      statusText.textContent = "Moved to X " + x + " · Y " + y;
+      saveSettings();
+      render();
+    } catch (error) {
+      console.error("Could not move the player to the selected tile.", error);
+      statusText.textContent = "Could not move to the selected tile.";
+    }
+  }
+
+  function savePickedTile() {
+    if (!state.selection) return;
+    const mapId =
+      typeof game.$gameMap.mapId === "function"
+        ? game.$gameMap.mapId()
+        : 0;
+    state.savedTiles.push({
+      name: "",
+      mapId,
+      mapName: getMapName(),
+      x: state.selection.x,
+      y: state.selection.y,
+    });
+    saveSettings();
+    statusText.textContent =
+      "Saved tile X " +
+      state.selection.x +
+      " · Y " +
+      state.selection.y +
+      " to this DevTools preview.";
+  }
+
+  function zoomBy(factor) {
+    state.follow = false;
+    state.zoom = Math.max(1, Math.min(64, state.zoom * factor));
+    saveSettings();
+    render();
+  }
+  function fitMap() {
+    state.zoom = 1;
+    state.follow = false;
+    state.center = {
+      x: Number(game.$dataMap.width) / 2,
+      y: Number(game.$dataMap.height) / 2,
+    };
+    saveSettings();
+    render();
+  }
+  function followPlayer() {
+    state.follow = true;
+    state.center = null;
+    saveSettings();
+    render();
+  }
+  function keyDown(event) {
+    if (event.key === "Escape") {
+      close();
+      return;
+    }
+    if (event.target && /INPUT|SELECT|TEXTAREA/.test(event.target.tagName))
+      return;
+    if (event.key === "+" || event.key === "=") zoomBy(1.3);
+    else if (event.key === "-") zoomBy(1 / 1.3);
+    else if (event.key === "0") fitMap();
+    else if (event.key.toLowerCase() === "f") followPlayer();
+    else if (state.camera && /^Arrow/.test(event.key)) {
+      event.preventDefault();
+      state.follow = false;
+      const step = Math.max(1, 24 / state.camera.unit);
+      const direction = {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, -step],
+        ArrowDown: [0, step],
+      }[event.key];
+      const current = state.center || {
+        x: state.frame.player.x + 0.5,
+        y: state.frame.player.y + 0.5,
+      };
+      state.center = { x: current.x + direction[0], y: current.y + direction[1] };
+      render();
+    }
+  }
+  function close() {
+    clearInterval(timer);
+    window.clearTimeout(geometrySaveTimer);
+    window.removeEventListener("keydown", keyDown, true);
+    window.removeEventListener("resize", resize);
+    if (resizeObserver) resizeObserver.disconnect();
+    root.remove();
+    delete window[key];
+  }
+
+  findButton.addEventListener("click", () =>
+    state.drawer === "find" ? closeDrawer() : addDrawer("find"),
+  );
+  layersButton.addEventListener("click", () =>
+    state.drawer === "layers" ? closeDrawer() : addDrawer("layers"),
+  );
+  settingsButton.addEventListener("click", () =>
+    state.drawer === "settings" ? closeDrawer() : addDrawer("settings"),
+  );
+  closeButton.addEventListener("click", close);
+  modeButton.addEventListener("click", () => {
+    state.mode = state.mode === "realistic" ? "radar" : "realistic";
+    saveSettings();
+    render();
+  });
+  eventsButton.addEventListener("click", () => {
+    state.showEvents = !state.showEvents;
+    saveSettings();
+    render();
+  });
+  figuresButton.addEventListener("click", () => {
+    state.showFigures = !state.showFigures;
+    saveSettings();
+    render();
+  });
+  blockedButton.addEventListener("click", () => {
+    state.dimBlocked = !state.dimBlocked;
+    saveSettings();
+    render();
+  });
+  legendButton.addEventListener("click", () => {
+    state.showLegend = !state.showLegend;
+    renderLegend();
+  });
+  zoomIn.addEventListener("click", () => zoomBy(1.3));
+  zoomOut.addEventListener("click", () => zoomBy(1 / 1.3));
+  followButton.addEventListener("click", followPlayer);
+  fitButton.addEventListener("click", fitMap);
+  savePickedButton.addEventListener("click", savePickedTile);
+  canvas.addEventListener("click", selectAt);
+  canvas.addEventListener("dblclick", (event) => {
+    selectAt(event);
+    goToSelection();
+    state.suppressClickUntil = Date.now() + 300;
+  });
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15);
+    },
+    { passive: false },
+  );
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !state.camera) return;
+    state.drag = { x: event.clientX, y: event.clientY, center: state.center, follow: state.follow };
+    clickStartedAt = Date.now();
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!state.drag || !state.camera) return;
+    const dx = event.clientX - state.drag.x;
+    const dy = event.clientY - state.drag.y;
+    if (Math.abs(dx) + Math.abs(dy) < 4 && Date.now() - clickStartedAt < 500)
+      return;
+    const origin = state.drag.center || {
+      x: state.frame.player.x + 0.5,
+      y: state.frame.player.y + 0.5,
+    };
+    state.follow = false;
+    state.center = {
+      x: origin.x - dx / state.camera.unit,
+      y: origin.y - dy / state.camera.unit,
+    };
+    render();
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (state.drag) {
+      const moved =
+        Math.abs(event.clientX - state.drag.x) +
+          Math.abs(event.clientY - state.drag.y) >=
+        4;
+      if (moved) state.suppressClickUntil = Date.now() + 300;
+    }
+    state.drag = null;
+  });
+  window.addEventListener("keydown", keyDown, true);
+  window.addEventListener("resize", resize);
+  window.addEventListener("resize", saveGeometry);
+  root.addEventListener("pointerdown", (event) => {
+    if (
+      !event.target.closest(".mm-header") ||
+      event.target.closest("button") ||
+      event.button !== 0
+    )
+      return;
+    const rect = root.getBoundingClientRect();
+    state.windowDrag = {
+      x: event.clientX,
+      y: event.clientY,
+      left: rect.left,
+      top: rect.top,
+    };
+    root.setPointerCapture(event.pointerId);
+  });
+  root.addEventListener("pointermove", (event) => {
+    if (!state.windowDrag) return;
+    root.style.left =
+      Math.max(
+        0,
+        Math.min(
+          window.innerWidth - root.offsetWidth,
+          state.windowDrag.left + event.clientX - state.windowDrag.x,
+        ),
+      ) + "px";
+    root.style.top =
+      Math.max(
+        0,
+        Math.min(
+          window.innerHeight - root.offsetHeight,
+          state.windowDrag.top + event.clientY - state.windowDrag.y,
+        ),
+      ) + "px";
+    resize();
+  });
+  root.addEventListener("pointerup", () => {
+    if (state.windowDrag) saveGeometry();
+    state.windowDrag = null;
+  });
+  if (window.ResizeObserver) {
+    resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(mapWrap);
+  }
+  applyGeometry();
+  window[key] = close;
+  resize();
+  render();
+  timer = setInterval(() => {
+    if (state.drawer === "find" && state.frame) {
+      const results = main.querySelector(".mm-list");
+      if (results) renderSearch(results);
+    }
+    render();
+  }, 250);
+})();
