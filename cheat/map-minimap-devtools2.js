@@ -71,6 +71,8 @@
     fitView: savedSettings.fitView !== false,
     center: null,
     mode: savedSettings.mode === "radar" ? "radar" : "realistic",
+    artworkResolution:
+      savedSettings.artworkResolution === "mv-bundle" ? "mv-bundle" : "high",
     drawer: "",
     search: "",
     selection: null,
@@ -206,6 +208,7 @@
           follow: state.follow,
           fitView: state.fitView,
           mode: state.mode,
+          artworkResolution: state.artworkResolution,
           showEvents: state.showEvents,
           showFigures: state.showFigures,
           dimBlocked: state.dimBlocked,
@@ -736,14 +739,21 @@
       typeof map.tileWidth === "function" ? map.tileWidth() : 48;
     const tileHeight =
       typeof map.tileHeight === "function" ? map.tileHeight() : 48;
-    const scale = Math.max(
-      1,
-      Math.min(
-        48,
-        Math.floor(4096 / Math.max(width, height)),
-        Math.floor(Math.sqrt(8388608 / (width * height))),
-      ),
+    const bundleScale = Math.min(
+      24,
+      Math.floor(2048 / Math.max(width, height)),
     );
+    const scale =
+      state.artworkResolution === "mv-bundle"
+        ? Math.max(bundleScale - (bundleScale % 2), 2)
+        : Math.max(
+            1,
+            Math.min(
+              48,
+              Math.floor(4096 / Math.max(width, height)),
+              Math.floor(Math.sqrt(8388608 / (width * height))),
+            ),
+          );
     const cacheKey = [
       tilesetId,
       width,
@@ -1022,6 +1032,32 @@
         render();
       });
       drawer.append(node("label", "mm-toggle", "Map display"), mode);
+      const resolution = node("select", "mm-input");
+      resolution.setAttribute("aria-label", "Artwork resolution");
+      [
+        ["high", "High resolution (up to 48 px per tile)"],
+        ["mv-bundle", "MV bundle sizing (2–24 px per tile)"],
+      ].forEach(([value, label]) => {
+        const option = node("option", "", label);
+        option.value = value;
+        resolution.appendChild(option);
+      });
+      resolution.value = state.artworkResolution;
+      resolution.addEventListener("change", () => {
+        state.artworkResolution = resolution.value;
+        localArtworkCache = null;
+        saveSettings();
+        render();
+      });
+      drawer.append(
+        node("label", "mm-toggle", "Artwork resolution"),
+        resolution,
+        node(
+          "p",
+          "mm-help",
+          "MV bundle sizing caps the artwork canvas at about 2,048 px per side. This compares resolution sizing; the standalone renderer does not copy the bundle's progressive row scheduler.",
+        ),
+      );
       const legendToggle = node("button", "mm-button", "Toggle marker legend");
       legendToggle.addEventListener("click", () => {
         state.showLegend = !state.showLegend;
