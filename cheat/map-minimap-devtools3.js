@@ -1823,20 +1823,47 @@
   }
 
   function selectAt(event) {
-    if (!state.camera || Date.now() < state.suppressClickUntil) return;
+    if (!state.camera || !state.frame || Date.now() < state.suppressClickUntil)
+      return;
     const p = point(event);
     const view = state.camera;
     const x = (p.x - view.ox) / view.unit;
     const y = (p.y - view.oy) / view.unit;
-    if (x < 0 || y < 0 || x >= view.mapWidth || y >= view.mapHeight) return;
-    const marker = (state.frame.markers || []).find(
+    const transfers = (state.frame.markers || []).filter(
+      (row) => row.kind === "transfer",
+    );
+    const onTile = transfers.filter(
       (row) =>
-        row.kind === "transfer" &&
         Math.floor(row.x) === Math.floor(x) &&
         Math.floor(row.y) === Math.floor(y),
     );
+    const hitRadius = Math.max(12, Math.min(20, view.unit * 0.65));
+    const marker =
+      onTile
+        .map((row) => ({
+          row,
+          distance: Math.hypot(
+            p.x - (view.ox + (row.x + 0.5) * view.unit),
+            p.y - (view.oy + (row.y + 0.5) * view.unit),
+          ),
+        }))
+        .sort((a, b) => a.distance - b.distance)[0]?.row ||
+      transfers
+        .map((row) => ({
+          row,
+          distance: Math.hypot(
+            p.x - (view.ox + (row.x + 0.5) * view.unit),
+            p.y - (view.oy + (row.y + 0.5) * view.unit),
+          ),
+        }))
+        .filter((hit) => hit.distance <= hitRadius)
+        .sort((a, b) => a.distance - b.distance)[0]?.row;
     if (!marker) return;
-    state.selection = { x: Math.floor(x), y: Math.floor(y), marker };
+    state.selection = {
+      x: Math.floor(marker.x),
+      y: Math.floor(marker.y),
+      marker,
+    };
     state.route =
       state.frame.liveMap && marker.active !== false
         ? buildRoute(marker)
